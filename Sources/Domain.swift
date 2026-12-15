@@ -1,0 +1,266 @@
+import Foundation
+
+// A small value type at the data boundary. Credentials and private responses never
+// participate in view identifiers, diagnostics, catalog indexes or exported rows.
+enum Value: Codable, Sendable, Equatable {
+    case object([String: Value]), array([Value]), text(String), number(Double), flag(Bool), null
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { self = .null }
+        else if let s = try? c.decode(String.self) { self = .text(s) }
+        else if let b = try? c.decode(Bool.self) { self = .flag(b) }
+        else if let n = try? c.decode(Double.self) { self = .number(n) }
+        else if let a = try? c.decode([Value].self) { self = .array(a) }
+        else { self = .object(try c.decode([String: Value].self)) }
+    }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .object(let v): try c.encode(v)
+        case .array(let v): try c.encode(v)
+        case .text(let v): try c.encode(v)
+        case .number(let v): try c.encode(v)
+        case .flag(let v): try c.encode(v)
+        case .null: try c.encodeNil()
+        }
+    }
+    var string: String {
+        switch self {
+        case .text(let s): s.trimmingCharacters(in: .whitespacesAndNewlines)
+        case .number(let n): Int(exactly: n).map(String.init) ?? String(n)
+        case .flag(let b): b ? "true" : "false"
+        default: ""
+        }
+    }
+    var bool: Bool { self == .flag(true) }
+    var int: Int? { Int(string) }
+    var double: Double? { Double(string).flatMap { $0.isFinite ? $0 : nil } }
+    var array: [Value] { if case let .array(a) = self { return a }; return [] }
+    var object: [String: Value] { if case let .object(o) = self { return o }; return [:] }
+    var fields: Fields {
+        object.compactMapValues { v in
+            switch v { case .array, .object: return nil; default: return v.string }
+        }
+    }
+    subscript(key: String) -> Value { object[key] ?? .null }
+    static func strings(_ f: Fields) -> Value { .object(f.mapValues(Value.text)) }
+    static func count(_ n: Int) -> Value { .number(Double(n)) }
+    static func decode(_ data: Data) throws -> Value { try JSONDecoder().decode(Self.self, from: data) }
+}
+typealias Fields = [String: String]
+extension Dictionary where Key == String, Value == String {
+    func val(_ key: String) -> String { (self[key] ?? "").trimmed }
+    mutating func put(_ key: String, _ text: String) {
+        self[key] = text.trimmed.isEmpty ? nil : text.trimmed
+    }
+}
+extension String {
+    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+    func or(_ alternative: @autoclosure () -> String) -> String { trimmed.isEmpty ? alternative() : self }
+    var lines: [String] {
+        replacingOccurrences(of: "\\n", with: "\n").split(whereSeparator: \.isNewline)
+            .map { String($0).trimmed }.filter { !$0.isEmpty }
+    }
+    var indexed: String {
+        folding(options: [.caseInsensitive,.diacriticInsensitive,.widthInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            .components(separatedBy: CharacterSet.alphanumerics.inverted).joined()
+    }
+    var safeLink: URL? {
+        guard let c = URLComponents(string: trimmed), ["https","http"].contains(c.scheme?.lowercased() ?? ""),
+              !(c.host ?? "").isEmpty, c.user == nil, c.password == nil else { return nil }
+        return c.url
+    }
+}
+extension Sequence where Element == String {
+    func joinedNonempty(_ glue: String = " · ") -> String { filter { !$0.trimmed.isEmpty }.joined(separator: glue) }
+}
+extension Array where Element: Hashable {
+    var unique: [Element] { var seen = Set<Element>(); return filter { seen.insert($0).inserted } }
+}
+enum Issue: LocalizedError, Sendable {
+    case message(String), connectivity, configuration, expired, permission, incomplete, conflict, cancelled
+    var errorDescription: String? {
+        switch self {
+        case .message(let s): s
+        case .connectivity: "暂时连不上服务器。请检查网络后重试。"
+        case .configuration: "服务配置暂不可用，请重试或联系管理员。"
+        case .expired: "登录已过期，请重新登录。"
+        case .permission: "所选身份尚未获授权或已停用。请核对登录端。"
+        case .incomplete: "返回的资料不完整，请稍后重试。"
+        case .conflict: "云端已有新版本，请先核对更改。"
+        case .cancelled: "操作已取消。"
+        }
+    }
+}
+func humanError(_ error: Error) -> String {
+    if let issue = error as? Issue { return issue.localizedDescription }
+    if let failure = error as? HTTPFailure { return failure.localizedDescription }
+    if error is CancellationError { return "操作已取消" }
+    return "暂时无法完成操作，请稍后重试。"
+}
+enum Role: String, CaseIterable, Sendable, Codable {
+    case teacher, student
+    var title: String { self == .teacher ? "教师" : "学员" }
+}
+struct Account: Sendable, Equatable, Identifiable {
+    let id: String
+    let name: String
+    let email: String
+    let role: Role
+    let owner: Bool
+    var teacher: Bool { role == .teacher }
+    var scope: String { role.rawValue + "-" + id }
+}
+struct Program: Identifiable, Sendable, Hashable {
+    let id: String
+    let fields: Fields
+    let school: String
+    let title: String
+    let search: String
+    let rank: Int
+    let revision: Int
+    init(_ f: Fields, revision: Int = 0, aliases: Fields = [:]) {
+        id = f.val("项目ID")
+        fields = f
+        let raw = f.val("学校中文名")
+        school = Self.canonical(raw)
+        title = f.val("项目中文名").or(f.val("项目英文名"))
+        self.revision = revision
+        rank = Self.ranking(f.val("QS2027排名").or(f.val("QS排名"))) ?? Int.max
+        let index = [school,raw,aliases[school] ?? "", f.val("学校英文名"),title,f.val("项目英文名"),
+                     f.val("学院"),f.val("专业方向"),f.val("标签"),f.val("项目曾用名"),id]
+        search = index.joined(separator: " ").indexed
+    }
+    static func canonical(_ name: String) -> String {
+        Product.current.schoolNames[name.trimmed] ?? name.trimmed
+    }
+    static func ranking(_ text: String) -> Int? {
+        let raw = text.drop(while: { "#= ".contains($0) })
+        guard let i = Double(raw).flatMap({ Int(exactly:$0) }), i > 0, i <= 3000 else { return nil }
+        return i
+    }
+    subscript(key: String) -> String { fields.val(key) }
+    var english: String { self["项目英文名"] }
+    var region: String { self["区域"] }
+    var faculty: String { self["学院"].or("学院待补充") }
+    var group: String { self["院校分组"] }
+    var duration: String { [self["项目时长"],self["入学时间"]].joinedNonempty() }
+    var link: URL? { self["项目官网"].safeLink }
+    func merging(_ values: Fields, revision rev: Int) -> Self {
+        Self(fields.merging(values) { _, b in b }, revision: rev)
+    }
+    static func <(a: Self, b: Self) -> Bool {
+        if a.rank != b.rank { return a.rank < b.rank }
+        if a.school != b.school { return a.school < b.school }
+        if a.title != b.title { return a.title < b.title }
+        return a.id < b.id
+    }
+    static func ==(a: Self,b: Self) -> Bool { a.id == b.id && a.revision == b.revision && a.fields == b.fields }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
+}
+struct Lesson: Identifiable, Hashable, Sendable {
+    let id: Int
+    let title: String
+    let english: String
+    let group: String
+    let tracks: [String]
+    static func parse(_ p: Program) -> [Lesson] {
+        p["课程列表"].lines.enumerated().compactMap { n, line in
+            let items = line.components(separatedBy: " / ").map(\.trimmed)
+            guard let title = items.first else { return nil }
+            let english = items.count >= 2 ? items[1] : ""
+            let type = items.count >= 3 ? items[2] : ""
+            let tracks = items.dropFirst(3).joined(separator: " / ").components(separatedBy:"#")
+                .map(\.trimmed).filter { !$0.isEmpty }.unique
+            guard !title.isEmpty || !english.isEmpty else { return nil }
+            return Lesson(id:n,title:title.or(english),english:title.isEmpty ? "" : english,group:type,tracks:tracks)
+        }
+    }
+}
+struct Detail: Sendable {
+    let program: Program
+    let events: [Value]
+    var lessons: [Lesson] { Lesson.parse(program) }
+    static func make(_ summary: Program, _ row: Value, teacher: Bool) throws -> Self {
+        let body = row["payload"] == .null ? row["fields"] : row["payload"]
+        guard row["id"].string.or(summary.id) == summary.id,
+              body["项目ID"].string.or(summary.id) == summary.id, !body.object.isEmpty else { throw Issue.incomplete }
+        let f = body.fields.filter { k, _ in
+            !k.lowercased().hasPrefix("case_") && !k.contains("案例") &&
+            (teacher || (k != "顾问解析" && !k.lowercased().hasPrefix("advisor_")))
+        }
+        return Self(program:summary.merging(f,revision:row["revision"].int ?? 0),
+                    events:body["申请截止日期结构化"]["events"].array)
+    }
+}
+struct School: Sendable, Identifiable {
+    let name: String
+    let english: String
+    let region: String
+    let qs: Int?
+    let national: Int?
+    let the: Int?
+    let ids: [String]
+    let faculties: [String]
+    var id: String { name }
+}
+struct Annual: Identifiable, Sendable {
+    let year: String
+    let applications: Int?
+    let offers: Int?
+    let outcome: Int?
+    let accepted: Int?
+    let rate: Double?
+    let note: String
+    let applicationLabel: String
+    let url: URL?
+    var id: String { year }
+    init(_ v: Value) {
+        year = v["year"].string
+        applications = v["applications"].int
+        offers = v["offers"].int
+        outcome = v["outcome"].int
+        accepted = v["acceptances"].int
+        note = v["note"].string
+        url = v["sourceUrl"].string.safeLink
+        applicationLabel = v["applicationLabel"].string.or("申请")
+        if v["hideRate"].bool { rate = nil }
+        else if let r = v["publishedRate"].double, (0...1).contains(r) { rate = r }
+        else if let n = applications, n > 0, let m = offers, (0...n).contains(m) { rate = Double(m)/Double(n) }
+        else { rate = nil }
+    }
+}
+struct Cohort: Identifiable, Sendable {
+    let id: Int
+    let name: String
+    let values: [Annual]
+    var latest: Annual? { values.last { $0.rate != nil } }
+}
+struct Admission: Sendable {
+    let source: String
+    let link: URL?
+    let resultName: String
+    let note: String
+    let groups: [Cohort]
+    init(_ record: Value) {
+        source = record["source"].string
+        link = record["url"].string.safeLink
+        resultName = record["outcomeLabel"].string.or("入学")
+        note = record["note"].string
+        groups = record["groups"].array.enumerated().map { i,g in
+            Cohort(id:i, name:g["label"].string, values:g["rows"].array.map(Annual.init).sorted { $0.year < $1.year })
+        }.filter { !$0.values.isEmpty }
+    }
+    var defaultGroup: Cohort? { groups.first(where: { $0.name.hasPrefix("全体") }) ?? groups.first }
+}
+enum ChanceBand: String {
+    case high, mid, low
+    init(_ rate: Double) { self = rate > 0.70 ? .high : (rate >= 0.40 ? .mid : .low) }
+}
+func percent(_ number: Double) -> String { number.formatted(.percent.precision(.fractionLength(0...1))) }
+func dayStamp(_ date: Date = Date()) -> String {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"
+    return f.string(from:date)
+}
