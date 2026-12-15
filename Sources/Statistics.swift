@@ -41,17 +41,21 @@ struct StatisticsPanel:View {
                             HStack(alignment:.firstTextBaseline,spacing:8) {
                                 Text(percent(r)).font(.system(.largeTitle,design:.rounded,weight:.bold)).monospacedDigit()
                                 Circle().fill(ChanceBand(r).color).frame(width:9,height:9)
-                                Text("Offer 率").font(.subheadline.weight(.medium)).foregroundStyle(Color.mutedInk)
+                                Text(last.rateLabel).font(.subheadline.weight(.medium)).foregroundStyle(Color.mutedInk)
                             }
                         }
-                        if group.values.compactMap(\.rate).count > 1 { graph(group:group,last:last).id(group.id) }
+                        if group.values.compactMap(\.rate).count > 1 {
+                            graph(group:group,last:last).id(group.id)
+                        } else if let series = group.series {
+                            countGraph(series.label,series.points,last.year).id(group.id)
+                        }
                         Divider()
-                        if let value = last.applications { KeyValue(last.applicationLabel,String(value)) }
-                        if let value = last.offers { KeyValue("Offer 数",String(value)) }
-                        if let value = last.accepted { KeyValue("接受 Offer",String(value)) }
-                        if let value = last.outcome { KeyValue(admission.resultName,String(value)) }
+                        if !last.periodLabel.isEmpty { KeyValue(last.periodLabel,last.year) }
+                        ForEach(last.figures.indices,id:\.self) { i in
+                            KeyValue(last.figures[i].label,last.figures[i].value)
+                        }
                         if last.rate == nil {
-                            Text("该年度未公布可比的 Offer 率，仅显示原始数据。").font(.caption).foregroundStyle(Color.mutedInk)
+                            Text("本期仅展示原表数据，不推算录取率。").font(.caption).foregroundStyle(Color.mutedInk)
                         }
                         if !last.note.isEmpty { Text(last.note).font(.caption).foregroundStyle(Color.mutedInk) }
                         if let url = last.url { QuickLink(label:"查看当年来源",url:url) }
@@ -59,21 +63,42 @@ struct StatisticsPanel:View {
                 }
                 if group.values.count > 1 { rows(group) }
             }
-            Plate("统计口径","info.circle",tone:.cobalt) {
-                if !admission.source.isEmpty { Text(admission.source).font(.subheadline.weight(.medium)) }
-                if !admission.note.isEmpty { BodyLines(admission.note) }
-                Text("Offer 率按学校公布值或发出 Offer 数与申请数之比展示。不同群体分开统计，仅供参考。")
-                    .font(.caption).lineSpacing(4).foregroundStyle(Color.mutedInk)
-                if let url = admission.link { QuickLink(label:"查看数据来源",url:url) }
+            if let ratio = admission.ratio {
+                Plate("申请与入学比","person.2",tone:.cobalt) {
+                    HStack(alignment:.firstTextBaseline,spacing:12) {
+                        Text(ratio.ratio).font(.system(.largeTitle,design:.rounded,weight:.bold)).monospacedDigit()
+                        Text([ratio.year,"项目页口径"].joinedNonempty()).font(.subheadline).foregroundStyle(Color.mutedInk)
+                    }
+                    Divider()
+                    KeyValue("申请人数",String(ratio.applications))
+                    KeyValue("实际入学",String(ratio.intake))
+                    Text("校方按实际入学人数公布此比例，不能据此推算 Offer 率。这一项与人群筛选相互独立。")
+                        .font(.caption).lineSpacing(4).foregroundStyle(Color.mutedInk)
+                    if !ratio.note.isEmpty { BodyLines(ratio.note) }
+                    if let url = ratio.url { QuickLink(label:"查看项目原文",url:url) }
+                }
+            }
+            if !admission.groups.isEmpty {
+                Plate("统计口径","info.circle",tone:.cobalt) {
+                    if !admission.source.isEmpty { Text(admission.source).font(.subheadline.weight(.medium)) }
+                    if !admission.note.isEmpty { BodyLines(admission.note) }
+                    if picked?.latest != nil {
+                        Text("比例优先采用校方公布值，也可由相同口径的录取数与申请数计算。不同群体分开统计，仅供参考。")
+                            .font(.caption).lineSpacing(4).foregroundStyle(Color.mutedInk)
+                    }
+                    if let url = admission.link { QuickLink(label:"查看数据来源",url:url) }
+                }
+            } else if admission.ratio == nil {
+                Empty("暂无可展示的招生统计")
             }
         }
     }
     private func graph(group:Cohort,last:Annual) -> some View {
         Chart(group.values) { v in
             if let r = v.rate {
-                LineMark(x:.value("年份",v.year),y:.value("Offer 率",r))
+                LineMark(x:.value("年份",v.year),y:.value(v.rateLabel,r))
                     .foregroundStyle(Color.ember).lineStyle(StrokeStyle(lineWidth:2.6,lineCap:.round,lineJoin:.round))
-                PointMark(x:.value("年份",v.year),y:.value("Offer 率",r))
+                PointMark(x:.value("年份",v.year),y:.value(v.rateLabel,r))
                     .symbolSize(v.year == last.year ? 80 : 32).foregroundStyle(v.year == last.year ? Color.ink : .brand)
             }
         }
@@ -96,19 +121,35 @@ struct StatisticsPanel:View {
         .chartXSelection(value:$year)
         .frame(height:166).padding(.top,7)
     }
-    private func summary(_ v:Annual) -> String {
-        var parts = [String]()
-        if let count = v.applications { parts.append(v.applicationLabel + " " + String(count)) }
-        if let count = v.offers { parts.append("Offer " + String(count)) }
-        if let count = v.outcome { parts.append(admission.resultName + " " + String(count)) }
-        return parts.joinedNonempty()
+    private func countGraph(_ label:String,_ points:[Cohort.Count],_ selected:String) -> some View {
+        VStack(alignment:.leading,spacing:9) {
+            Text(label).font(.caption.weight(.semibold)).foregroundStyle(Color.cobalt)
+            Chart(points) { row in
+                BarMark(x:.value("年度",row.id),y:.value(label,row.n),width:.ratio(0.58))
+                    .foregroundStyle(row.id == selected ? Color.cobalt : Color.cobalt.opacity(0.35))
+                    .cornerRadius(4)
+                    .annotation(position:.top) {
+                        if row.id == selected { Text(String(row.n)).font(.caption2.weight(.semibold)).monospacedDigit() }
+                    }
+            }
+            .chartXAxis {
+                AxisMarks { tick in
+                    if let key = tick.as(String.self) {
+                        AxisValueLabel { Text(String(key.prefix(4))).font(.caption2) }
+                    }
+                }
+            }
+            .chartXSelection(value:$year)
+            .chartYScale(range:.plotDimension(startPadding:0,endPadding:24))
+            .frame(height:166)
+        }
     }
     private func annualRow(_ v:Annual) -> some View {
         Button { year = v.year } label: {
             HStack {
                 VStack(alignment:.leading,spacing:5) {
                     Text(v.year).font(.subheadline.weight(.semibold))
-                    Text(summary(v)).font(.caption).foregroundStyle(Color.mutedInk)
+                    Text(v.summary).font(.caption).foregroundStyle(Color.mutedInk)
                 }
                 Spacer()
                 RateLabel(row:v)
@@ -243,7 +284,12 @@ struct AdmissionsView:View {
             VStack(alignment:.leading,spacing:4) {
                 Text(p.school).font(.caption.weight(.medium)).foregroundStyle(Color.brand)
                 Text(p.title).font(.subheadline.weight(.semibold))
-                if let g = group, let row { Text([row.year,g.name].joinedNonempty()).font(.caption2).foregroundStyle(Color.mutedInk) }
+                if let g = group, let row {
+                    let label = row.rate == nil ? row.summary : (row.rateLabel == "Offer 率" ? "" : row.rateLabel)
+                    Text([row.year,g.name,label].joinedNonempty()).font(.caption2).foregroundStyle(Color.mutedInk)
+                } else if let ratio = a.ratio {
+                    Text([ratio.year,"申请与入学比 " + ratio.ratio].joinedNonempty()).font(.caption2).foregroundStyle(Color.mutedInk)
+                }
             }
             Spacer(minLength:0)
             if let row { RateLabel(row:row).fixedSize() }

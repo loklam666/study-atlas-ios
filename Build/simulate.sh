@@ -26,7 +26,7 @@ for ((i=0;i<80;i++)); do
   sleep 1
 done
 mkdir -p out/previews
-for route in signin home college projects compact detail apply courses stats china admissions rank compare selected calendar records tools student night large nightDetail; do
+for route in signin home college projects compact detail apply courses stats china enrolment ratio admissions rank compare selected calendar records tools student night large nightDetail; do
   export SIMCTL_CHILD_ATLAS_SCREEN="$route"
   xcrun simctl launch --terminate-running-process "$id" "$bundle" -AppleLanguages "(zh-Hans)" -AppleLocale zh_CN
   for ((tick=0;tick<45;tick++)); do

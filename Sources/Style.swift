@@ -359,7 +359,7 @@ struct RateLabel:View {
                 Text(percent(rate)).monospacedDigit().font(large ? .headline : .caption.weight(.semibold))
                     .foregroundStyle(Color.ink)
             }.accessibilityElement(children:.ignore)
-                .accessibilityLabel(row.year + " 录取通知比例 " + percent(rate) + "，" + band.spoken)
+                .accessibilityLabel(row.year + " " + row.rateLabel + " " + percent(rate) + "，" + band.spoken)
         }
     }
 }

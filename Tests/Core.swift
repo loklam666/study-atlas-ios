@@ -89,6 +89,23 @@ struct CoreChecks {
             .strings(["date":"2027-01-03","kind":"deadline"]),.strings(["date":"2027-01-03","kind":"deadline"])])]))
         try expect(dates.count == 3 && IntakeDate.upcoming(dates,review:false,day:"2027-01-01")?.date == "2027-01-03"
             && IntakeDate.upcoming(dates,review:true,day:"2027-01-01") == nil,"only verified application deadlines")
+        let baseline = Admission(.object(["programmeRatio":.object(["year":.text("2024"),"ratio":.text("6:1"),
+            "applications":.count(96),"intake":.count(16)]),"groups":.array([])]))
+        try expect(baseline.defaultGroup == nil && baseline.ratio?.intake == 16 && baseline.overview?.value == "6:1",
+                   "applications per entrant stays separate from admission rate")
+        let yearly = Admission(.object(["groups":.array([.object(["label":.text("全部"),
+            "rows":.array([.object(["year":.text("2024"),"totalEnrolment":.count(290)]),
+                           .object(["year":.text("2025"),"totalEnrolment":.count(310)])])])])]))
+        try expect(yearly.defaultGroup?.latest == nil && yearly.defaultGroup?.series?.points.last?.n == 310 &&
+                   yearly.overview?.caption.contains("在读总数") == true,"enrolment-only series")
+        let suppressed = Annual(.object(["applications":.count(180),"offers":.text("<5"),
+                                         "outcome":.text("*")]),record:.strings(["offerLabel":"无条件录取"]))
+        try expect(suppressed.rate == nil && suppressed.summary.contains("无条件录取 <5") &&
+                   suppressed.summary.contains("未披露"),"source limits stay visible")
+        let published = Annual(.object(["publishedRate":.number(0.23),"applications":.count(80),"offers":.count(8)]),
+                               group:.strings(["rateLabel":"原表录取比例","outcomeLabel":"名额"]))
+        try expect(published.rate == 0.23 && published.rateLabel == "原表录取比例" && published.outcomeLabel == "名额",
+                   "group labels override report defaults and published values take precedence")
         let hidden = Annual(.object(["hideRate":.flag(true),"publishedRate":.number(0.99)]))
         try expect(hidden.rate == nil && Annual(.object(["applications":.count(0),"offers":.count(0)])).rate == nil,"private/empty rates")
         try expect("javascript:alert(1)".safeLink == nil && ("https://" + "abc@example.org").safeLink == nil,"unsafe links")

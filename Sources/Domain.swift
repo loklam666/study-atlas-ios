@@ -264,25 +264,70 @@ struct Annual: Identifiable, Sendable {
     let applications: Int?
     let offers: Int?
     let outcome: Int?
-    let accepted: Int?
+    let enrolled: Int?
     let rate: Double?
     let note: String
+    let rateLabel: String
     let applicationLabel: String
+    let outcomeLabel: String
+    let offerLabel: String
+    let periodLabel: String
+    let figures: [(label:String,value:String)]
     let url: URL?
     var id: String { year }
-    init(_ v: Value) {
+    init(_ v: Value, record:Value = .null, group:Value = .null) {
+        func label(_ key:String,_ fallback:String) -> String {
+            group[key].string.or(record[key].string).or(fallback)
+        }
+        func count(_ key:String) -> Int? { v[key].int.flatMap { $0 < 0 ? nil : $0 } }
         year = v["year"].string
-        applications = v["applications"].int
-        offers = v["offers"].int
-        outcome = v["outcome"].int
-        accepted = v["acceptances"].int
+        applications = count("applications")
+        offers = count("offers")
+        outcome = count("outcome")
+        enrolled = count("totalEnrolment")
         note = v["note"].string
         url = v["sourceUrl"].string.safeLink
-        applicationLabel = v["applicationLabel"].string.or("申请")
+        applicationLabel = v["applicationLabel"].string.or(label("applicationsLabel","申请"))
+        offerLabel = label("offerLabel","Offer 数")
+        outcomeLabel = label("outcomeLabel","入学人数")
+        rateLabel = label("rateLabel","Offer 率")
+        periodLabel = label("periodLabel","")
         if v["hideRate"].bool { rate = nil }
         else if let r = v["publishedRate"].double, (0...1).contains(r) { rate = r }
         else if let n = applications, n > 0, let m = offers, (0...n).contains(m) { rate = Double(m)/Double(n) }
         else { rate = nil }
+        // Preserve disclosure limits and ranges verbatim. These strings never enter calculations.
+        let labels = [("applications",applicationLabel),("offers",offerLabel),("acceptances","接受 Offer"),
+                      ("outcome",outcomeLabel),("totalEnrolment","在读总数")]
+        figures = labels.compactMap { key,title -> (String,String)? in
+            let raw = v[key].string
+            guard !raw.isEmpty else { return nil }
+            return (title,raw == "*" ? "未披露（*）" : raw)
+        }
+    }
+    var summary:String { figures.map { $0.label + " " + $0.value }.joinedNonempty() }
+    var highlight:(label:String,value:String)? {
+        if let rate { return (rateLabel,percent(rate)) }
+        if let enrolled { return ("在读总数",String(enrolled)) }
+        return figures.first
+    }
+}
+struct IntakeRatio: Sendable {
+    let year:String
+    let ratio:String
+    let applications:Int
+    let intake:Int
+    let note:String
+    let url:URL?
+    init?(_ v:Value) {
+        guard let applied = v["applications"].int, applied >= 0,
+              let admitted = v["intake"].int, admitted > 0, !v["ratio"].string.isEmpty else { return nil }
+        year = v["year"].string
+        ratio = v["ratio"].string
+        applications = applied
+        intake = admitted
+        note = v["note"].string
+        url = v["url"].string.safeLink
     }
 }
 struct Cohort: Identifiable, Sendable {
@@ -290,23 +335,47 @@ struct Cohort: Identifiable, Sendable {
     let name: String
     let values: [Annual]
     var latest: Annual? { values.last { $0.rate != nil } }
+    struct Count: Identifiable, Sendable {
+        let id: String
+        let n: Int
+    }
+    var series: (label:String,points:[Count])? {
+        guard latest == nil, let end = values.last else { return nil }
+        let fields:[(String, KeyPath<Annual,Int?>)] = [
+            (end.applicationLabel,\.applications),("在读总数",\.enrolled),
+            (end.outcomeLabel,\.outcome),(end.offerLabel,\.offers)
+        ]
+        for (label,field) in fields {
+            let points = values.compactMap { row in row[keyPath:field].map { Count(id:row.id,n:$0) } }
+            if points.count > 1 { return (label,points) }
+        }
+        return nil
+    }
 }
 struct Admission: Sendable {
     let source: String
     let link: URL?
-    let resultName: String
     let note: String
     let groups: [Cohort]
+    let ratio: IntakeRatio?
     init(_ record: Value) {
         source = record["source"].string
         link = record["url"].string.safeLink
-        resultName = record["outcomeLabel"].string.or("入学")
         note = record["note"].string
+        ratio = IntakeRatio(record["programmeRatio"])
         groups = record["groups"].array.enumerated().map { i,g in
-            Cohort(id:i, name:g["label"].string, values:g["rows"].array.map(Annual.init).sorted { $0.year < $1.year })
+            let rows = g["rows"].array.map { Annual($0,record:record,group:g) }.sorted { $0.year < $1.year }
+            return Cohort(id:i,name:g["label"].string,values:rows)
         }.filter { !$0.values.isEmpty }
     }
     var defaultGroup: Cohort? { groups.first(where: { $0.name.hasPrefix("全体") }) ?? groups.first }
+    var overview:(caption:String,value:String)? {
+        if let group = defaultGroup, let row = group.latest ?? group.values.last, let metric = row.highlight {
+            return ([row.year,group.name,metric.label].joinedNonempty(),metric.value)
+        }
+        if let ratio { return ([ratio.year,"申请与入学比"].joinedNonempty(),ratio.ratio) }
+        return nil
+    }
 }
 enum ChanceBand: String {
     case high, mid, low

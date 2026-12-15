@@ -277,13 +277,11 @@ struct Comparison:View {
                                         }
                                     }
                                     let rates = programs.map { p -> String in
-                                        if let group = data.admissions[p.id]?.defaultGroup, let year = group.latest, let rate = year.rate {
-                                            return "\(year.year) · \(group.name)  \(percent(rate))"
-                                        }
-                                        return ""
+                                        guard let info = data.admissions[p.id]?.overview else { return "" }
+                                        return info.caption + "  " + info.value
                                     }
                                     if !rates.allSatisfy(\.isEmpty), !onlyChanges || Set(rates).count > 1 {
-                                        comparisonRow("Offer 率",rates,w)
+                                        comparisonRow("招生统计",rates,w)
                                     }
                                 } header: {
                                     HStack(alignment:.top,spacing:0) {

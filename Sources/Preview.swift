@@ -6,6 +6,18 @@ struct PreviewFlow:View {
     @Environment(Model.self) var model
     let data:Catalog
     let route = ProcessInfo.processInfo.environment["ATLAS_SCREEN"] ?? ""
+    private var counts:Admission {
+        let rows = [154,181,174,203,229].enumerated().map { i,count in
+            Value.object(["year":.text(String(2021+i)),"totalEnrolment":.count(count)])
+        }
+        return Admission(.object(["groups":.array([.object(["label":.text("全日制"),"rows":.array(rows)])]),
+            "source":.text("示例统计年表"),"note":.text("各年在读人数包括新生与继续就读的学生。")]))
+    }
+    private var ratio:Admission {
+        Admission(.object(["programmeRatio":.object(["year":.text("2024"),"ratio":.text("6:1"),
+            "applications":.count(96),"intake":.count(16),"url":.text("https://example.org/"),
+            "note":.text("示例口径包含两个培养方向。")])]))
+    }
     var body:some View {
         Group {
             if let p = data.byID["sample-00-00"] {
@@ -15,6 +27,12 @@ struct PreviewFlow:View {
                 case "rank": NavigationStack { RankingView(data:data) }
                 case "admissions": NavigationStack { AdmissionsView(data:data) }
                 case "calendar": PlanReview(data:data,dates:true)
+                case "ratio","enrolment":
+                    NavigationStack {
+                        ScrollView {
+                            StatisticsPanel(admission:route == "ratio" ? ratio : counts).padding(14)
+                        }.background { CanvasBackground() }.sceneTitle(p.title)
+                    }
                 case "china":
                     if let a = data.admissions[p.id] {
                         NavigationStack {

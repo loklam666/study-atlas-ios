@@ -154,18 +154,22 @@ struct ProgramView:View {
             KeyValue("曾用名",item["项目曾用名"])
             if let link = item.link { QuickLink(label:"查看项目官网",url:link) }
         }
-        if let stats = data.admissions[item.id], let group = stats.defaultGroup, let year = group.latest, let rate = year.rate {
+        if let stats = data.admissions[item.id], let summary = stats.overview {
             Button { topic = .stats } label: {
                 HStack(spacing:12) {
                     VStack(alignment:.leading,spacing:5) {
                         Text("招生统计").font(.subheadline.weight(.semibold))
-                        Text("\(year.year) · \(group.name) · Offer 率").font(.caption).foregroundStyle(Color.mutedInk)
+                        Text(summary.caption).font(.caption).foregroundStyle(Color.mutedInk)
                     }
                     Spacer()
-                    RateLabel(row:year,large:true)
+                    if let year = stats.defaultGroup?.latest {
+                        RateLabel(row:year,large:true)
+                    } else {
+                        Text(summary.value).font(.headline).monospacedDigit().foregroundStyle(Color.cobalt)
+                    }
                     Image(systemName:"chevron.right").font(.caption)
                 }.padding(16).surface(18,strong:true)
-            }.buttonStyle(.plain).accessibilityHint("查看历史变化，当前 \(percent(rate))")
+            }.buttonStyle(.plain).accessibilityHint("查看招生统计与来源")
         }
         Narrative("培养目标",item["培养目标"].or(item["项目摘要"]),"scope")
         if model.teacher { Narrative("顾问解析",item["顾问解析"],"person.text.rectangle",.cobalt) }
