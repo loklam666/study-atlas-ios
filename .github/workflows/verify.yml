@@ -1,0 +1,33 @@
+name: Verify iPhone client
+on:
+  push:
+    branches: ['main']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ios-verify
+  cancel-in-progress: false
+jobs:
+  iphone:
+    if: github.repository_id == '1497599752' && !github.event.repository.private
+    runs-on: macos-15
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Select the Apple toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          XCODE_PATH=$(python3 -c 'import glob,re; print(max([p for p in glob.glob("/Applications/Xcode_26*.app") if "beta" not in p.lower()], key=lambda p:tuple(map(int,re.findall(r"\d+",p)))))')
+          export DEVELOPER_DIR="$XCODE_PATH/Contents/Developer"
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun swiftc -version
+          xcrun simctl list runtimes
+          xcrun simctl list devices available | grep 'iPhone' | head -24
+          xcrun --sdk iphoneos swiftc -parse-as-library -target arm64-apple-ios17.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -typecheck - <<< 'import SwiftUI; import SQLite3; import Charts; struct Smoke: View { var body: some View { Text("Atlas") } }'
