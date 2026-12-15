@@ -180,7 +180,8 @@ struct Lesson: Identifiable, Hashable, Sendable {
 }
 struct Detail: Sendable {
     let program: Program
-    let events: [Value]
+    let timing: Value
+    var events:[Value] { timing["events"].array }
     var lessons: [Lesson] { Lesson.parse(program) }
     static func make(_ summary: Program, _ row: Value, teacher: Bool) throws -> Self {
         let body = row["payload"] == .null ? row["fields"] : row["payload"]
@@ -191,7 +192,7 @@ struct Detail: Sendable {
             (teacher || (k != "顾问解析" && !k.lowercased().hasPrefix("advisor_")))
         }
         return Self(program:summary.merging(f,revision:row["revision"].int ?? 0),
-                    events:body["申请截止日期结构化"]["events"].array)
+                    timing:body["申请截止日期结构化"])
     }
 }
 struct School: Sendable, Identifiable {

@@ -99,6 +99,8 @@ struct CoreChecks {
         try expect(desk.records.count == 1 && desk.after == 1,"deduplicate")
         let from = try JSONDecoder().decode(Desk.self,from:JSONEncoder().encode(desk))
         try expect(from.plan == target && from.records.first == r,"storage roundtrip")
+        let spreadsheet = try Workbook.data([["列 A","列 B"],["=1+1","示例 <a> & b"]])
+        try spreadsheet.write(to:url.deletingLastPathComponent().appendingPathComponent("sample.xlsx"))
         try await checkLogin()
         print("PASS catalog, filters, statistics, course groups, role separation, concurrency, reuse, credentials")
     }

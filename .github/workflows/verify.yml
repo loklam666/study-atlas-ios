@@ -34,9 +34,19 @@ jobs:
         run: |
           set -euo pipefail
           python3 Build/catalog.py "$RUNNER_TEMP/sample.sqlite"
-          xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library Sources/{Domain,Transport,Session,Plan,Catalog,RemoteData}.swift Tests/Core.swift -lsqlite3 -o "$RUNNER_TEMP/checks"
+          xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library Sources/{Domain,Transport,Session,Plan,Catalog,RemoteData,Sheet}.swift Tests/Core.swift -lsqlite3 -o "$RUNNER_TEMP/checks"
           "$RUNNER_TEMP/checks" "$RUNNER_TEMP/sample.sqlite"
+          python3 - <<'PY'
+          import zipfile,os,xml.etree.ElementTree as E
+          with zipfile.ZipFile(os.path.join(os.environ["RUNNER_TEMP"],"sample.xlsx")) as z:
+              assert z.testzip() is None
+              for name in z.namelist(): E.fromstring(z.read(name))
+              sheet=E.fromstring(z.read("xl/worksheets/sheet1.xml"))
+              assert not sheet.findall(".//{*}f")
+              assert [t.text for t in sheet.findall(".//{*}t")][-2:]==["=1+1","示例 <a> & b"]
+              print("PASS OOXML spreadsheet")
+          PY
       - name: Type-check the device views
         if: always()
         run: |
-          xcrun --sdk iphoneos swiftc -swift-version 5 -parse-as-library -target arm64-apple-ios17.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -typecheck Sources/*.swift
+          xcrun --sdk iphoneos swiftc -swift-version 5 -parse-as-library -target arm64-apple-ios17.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -whole-module-optimization -typecheck Sources/*.swift

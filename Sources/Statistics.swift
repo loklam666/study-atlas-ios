@@ -73,9 +73,11 @@ struct StatisticsPanel:View {
         }
         .chartYScale(domain:0.0...1.0)
         .chartYAxis {
-            AxisMarks(position:.leading,values:[0.0,0.25,0.5,0.75,1.0]) { _ in
+            AxisMarks(position:.leading,values:[0.0,0.25,0.5,0.75,1.0]) { tick in
                 AxisGridLine().foregroundStyle(Color.ink.opacity(0.10))
-                AxisValueLabel(format:.percent).foregroundStyle(Color.mutedInk)
+                if let number = tick.as(Double.self) {
+                    AxisValueLabel { Text(percent(number)).font(.caption2).foregroundStyle(Color.mutedInk) }
+                }
             }
         }
         .chartXAxis {
@@ -88,24 +90,29 @@ struct StatisticsPanel:View {
         .chartXSelection(value:$year)
         .frame(height:166).padding(.top,7)
     }
+    private func summary(_ v:Annual) -> String {
+        var parts = [String]()
+        if let count = v.applications { parts.append(v.applicationLabel + " " + String(count)) }
+        if let count = v.offers { parts.append("Offer " + String(count)) }
+        if let count = v.outcome { parts.append(admission.resultName + " " + String(count)) }
+        return parts.joinedNonempty()
+    }
+    private func annualRow(_ v:Annual) -> some View {
+        Button { year = v.year } label: {
+            HStack {
+                VStack(alignment:.leading,spacing:5) {
+                    Text(v.year).font(.subheadline.weight(.semibold))
+                    Text(summary(v)).font(.caption).foregroundStyle(Color.mutedInk)
+                }
+                Spacer()
+                RateLabel(row:v)
+            }.contentShape(Rectangle()).frame(minHeight:44)
+        }.invisibleLink()
+    }
     private func rows(_ group:Cohort) -> some View {
         Plate("历年数据","tablecells",tone:.cobalt) {
-            ForEach(group.values.reversed()) { v in
-                Button { year = v.year } label: {
-                    HStack {
-                        VStack(alignment:.leading,spacing:5) {
-                            Text(v.year).font(.subheadline.weight(.semibold))
-                            let parts = [
-                                v.applications.map { "\(v.applicationLabel) \($0)" } ?? "",
-                                v.offers.map { "Offer \($0)" } ?? "",
-                                v.outcome.map { "\(admission.resultName) \($0)" } ?? ""
-                            ]
-                            Text(parts.joinedNonempty()).font(.caption).foregroundStyle(Color.mutedInk)
-                        }
-                        Spacer()
-                        RateLabel(row:v)
-                    }.contentShape(Rectangle()).frame(minHeight:44)
-                }.invisibleLink()
+            ForEach(Array(group.values.reversed())) { v in
+                annualRow(v)
                 if v.year != group.values.first?.year { Divider() }
             }
         }
