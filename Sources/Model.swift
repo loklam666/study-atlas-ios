@@ -53,7 +53,7 @@ final class Model {
     }
     func bootstrap() async {
         guard phase == .starting, !busy else { return }
-        #if ATLAS_PREVIEW
+        #if ATLAS_PREVIEW && targetEnvironment(simulator)
         if tryPreview() { return }
         #endif
         Task { _ = try? await library.load() }
@@ -350,3 +350,52 @@ final class Model {
         }
     }
 }
+
+#if ATLAS_PREVIEW && targetEnvironment(simulator)
+// This code is excluded from the device build by the target check, even when
+// the preview flag is set accidentally. The preview never accepts a real account.
+extension Model {
+    func tryPreview() -> Bool {
+        guard let route = ProcessInfo.processInfo.environment["ATLAS_SCREEN"], !route.isEmpty else { return false }
+        previews = true
+        if route == "signin" { phase = .signedOut; return true }
+        Task {
+            do {
+                let data = try await library.load()
+                guard data.programs.count == 51, data.byID.keys.allSatisfy({ $0.hasPrefix("sample-") }) else { throw Issue.configuration }
+                catalog = data
+                let who = Account(id:UUID().uuidString.lowercased(),name:"示例老师",email:"staff@example.invalid",
+                                  role:route == "student" ? .student : .teacher,owner:false)
+                account = who
+                showPrograms = route == "projects"
+                if route == "selected" || route == "tools" || route == "records" || route == "proof" {
+                    var sample = Plan()
+                    sample.items = data.programs.prefix(9).map(Choice.init)
+                    sample.learner["name"] = "示例 A"
+                    sample.learner["subject"] = "数据科学"
+                    sample.learner["average"] = "86"
+                    sample.items[0].position = "冲刺"
+                    sample.items[1].position = "匹配"
+                    _ = revise(sample)
+                    if route == "records" {
+                        try archive(sample,kind:"pdf")
+                        sample.learner["name"] = "示例 B"
+                        try archive(sample,kind:"manual")
+                    }
+                }
+                comparing = data.programs.prefix(3).map(\.id)
+                if route != "compare" { comparing = [] }
+                switch route {
+                case "student","tools": tab = .tools
+                case "selected": tab = .selected
+                case "records": tab = .records
+                case "data": tab = .data
+                default: break
+                }
+                phase = .ready
+            } catch { loginMessage = "Fixture failed"; phase = .retry }
+        }
+        return true
+    }
+}
+#endif

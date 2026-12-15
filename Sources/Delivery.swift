@@ -172,3 +172,157 @@ final class PrintLayout:NSObject, WKNavigationDelegate {
         return data
     }
 }
+
+extension PublicReport {
+    func spreadsheet() throws -> Data {
+        let fields = ["学校中文名","学校英文名","QS排名","项目中文名","项目英文名","学院","专业方向",
+                      "入学时间","项目时长","项目学费","语言要求","标化考试要求","申请时间","申请要求","课程方向分栏","课程列表","项目官网","项目ID"]
+        var matrix = [["定位"] + fields + ["用途"]]
+        for p in programs {
+            var row:[String] = [p["position"].string]
+            for f in fields { row.append(p["row"][f].string) }
+            row.append(mark)
+            matrix.append(row)
+        }
+        return try Workbook.data(matrix)
+    }
+}
+extension Model {
+    func generate(_ kind:OutputKind, original:Plan, scores:Bool, glass:Bool, name:String) async throws -> Handout {
+        guard !isExporting, let who = account, let catalog, !original.items.isEmpty else { throw Issue.incomplete }
+        let epoch = accountEpoch
+        guard original == plan, conflict == nil else { throw Issue.conflict }
+        guard !name.trimmed.isEmpty else { throw Issue.message("请先填写学员姓名或代号。") }
+        guard !who.teacher || original.learner.name == name else { throw Issue.conflict }
+        let maxCount = kind == .pdf ? 100 : 500
+        guard original.items.count <= maxCount else { throw Issue.message("本次导出最多支持 \(maxCount) 个项目，请分批处理。") }
+        let ordered = original.ordered(catalog)
+        let items = ordered.compactMap { $0.live(in:catalog) }
+        guard items.count == ordered.count else { throw Issue.message("有项目已下架或院校变更，请先检查清单。") }
+        progress = "核对项目信息"
+        defer { if epoch == accountEpoch { progress = "" } }
+        var checked = [Detail]()
+        if !previews { try await cloud.recheck(who) }
+        if previews {
+            for p in items {
+                guard let detail = try await library.localDetail(p) else { throw Issue.incomplete }
+                checked.append(detail)
+            }
+        } else {
+            checked = try await cloud.details(who,programs:items)
+        }
+        try Task.checkCancellation()
+        guard epoch == accountEpoch, plan == original else { throw Issue.conflict }
+        var printable = original
+        printable.items = ordered
+        let report = try await PublicReport.make(checked,plan:printable,name:name,scores:scores,library:library)
+        progress = "准备文件"
+        let bytes:Data
+        if kind == .excel {
+            bytes = try await Task.detached { try report.spreadsheet() }.value
+        } else if glass {
+            do {
+                bytes = try await PrintLayout.bundled().render(report) { [weak self] stage in
+                    if self?.accountEpoch == epoch { self?.progress = stage }
+                }
+            } catch is CancellationError { throw CancellationError() }
+              catch { throw Issue.message("玻璃手册未能完成排版。请重试，或在导出设置中改用简洁版。") }
+        } else { bytes = try SimpleReport(report:report).render() }
+        try Task.checkCancellation()
+        guard !bytes.isEmpty, accountEpoch == epoch, who == account, original == plan, conflict == nil else { throw Issue.conflict }
+        if kind == .pdf {
+            guard let document = PDFDocument(data:bytes), document.pageCount >= items.count+2,
+                  document.pageCount <= 1+items.count*2 else { throw Issue.incomplete }
+        }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Report-"+UUID().uuidString,isDirectory:true)
+        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true,
+                                               attributes:[.protectionKey:FileProtectionType.complete])
+        let clean = String(name.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.prefix(30))
+        let file = folder.appendingPathComponent(Product.current.short+"_"+clean+"_"+kind.rawValue+"_"+dayStamp())
+            .appendingPathExtension(kind == .pdf ? "pdf" : "xlsx")
+        try bytes.write(to:file,options:[.atomic,.completeFileProtection])
+        if who.teacher {
+            do { try archive(original,kind:kind == .pdf ? "pdf" : "excel") }
+            catch { try? FileManager.default.removeItem(at:file); throw error }
+        }
+        return Handout(url:file)
+    }
+}
+struct ExportOptions:View {
+    @Environment(Model.self) var model
+    @Environment(\.dismiss) var dismiss
+    let kind:OutputKind
+    let source:Plan
+    @State private var includeScores = false
+    @State private var glass = PrintLayout.available
+    @State private var handout:Handout?
+    @State private var note = ""
+    @State private var job:Task<Void,Never>?
+    var body:some View {
+        NavigationStack {
+            Form {
+                Section("导出内容") {
+                    KeyValue("学员",source.learner.name.or(model.account?.name ?? ""))
+                    KeyValue("项目","\(source.items.count) 个")
+                    KeyValue("排序",source.orderLabel)
+                    if kind == .pdf {
+                        if PrintLayout.available {
+                            Picker("版式",selection:$glass) {
+                                Text("玻璃手册").tag(true)
+                                Text("简洁手册").tag(false)
+                            }
+                        }
+                        if !source.learner.scores.isEmpty { Toggle("封面显示成绩",isOn:$includeScores) }
+                    }
+                }
+                Section {
+                    Text("仅导出可展示的项目资料。学员版不包含教师备注、案例明细和顾问解析。")
+                    if model.teacher {
+                        Text("成功生成后会在本账号留档一次。取消分享不影响已生成的记录。")
+                    }
+                    if kind == .pdf { Text("每个项目一页。课程较多时展示节选，可点链接核对官网。") }
+                }.font(.footnote).foregroundStyle(.secondary)
+                if !note.isEmpty { Section { Text(note).foregroundStyle(Color.brand) } }
+                Section {
+                    if job != nil {
+                        HStack { ProgressView(); Text(model.progress.or("正在处理")) }
+                        Button("停止生成",role:.cancel) { job?.cancel() }
+                    } else {
+                        Button {
+                            note = ""
+                            job = Task {
+                                defer { job = nil }
+                                do {
+                                    let result = try await model.generate(kind,original:source,scores:includeScores,
+                                        glass:glass,name:source.learner.name.or(model.account?.name ?? ""))
+                                    handout = result
+                                } catch is CancellationError { note = "已取消。" }
+                                catch Issue.expired { dismiss(); await model.failure(Issue.expired) }
+                                catch { note = humanError(error) }
+                            }
+                        } label: { Text("生成并选择保存位置").frame(maxWidth:.infinity) }
+                    }
+                }
+            }.sceneTitle("导出" + kind.rawValue)
+                .toolbar { ToolbarItem(placement:.cancellationAction) { Button("关闭") { dismiss() }.disabled(job != nil) } }
+                .interactiveDismissDisabled(job != nil)
+                .sheet(item:$handout,onDismiss:{ dismiss() }) { value in
+                    ShareDocument(url:value.url)
+                }.onDisappear { job?.cancel() }
+        }
+    }
+}
+struct ShareDocument:UIViewControllerRepresentable {
+    let url:URL
+    func makeUIViewController(context:Context) -> UIActivityViewController {
+        let activity = UIActivityViewController(activityItems:[url],applicationActivities:nil)
+        activity.completionWithItemsHandler = { _,_,_,_ in
+            // Only this in-memory job's temporary share copy is ever removed.
+            if url.deletingLastPathComponent().lastPathComponent.hasPrefix("Report-") {
+                try? FileManager.default.removeItem(at:url)
+            }
+        }
+        return activity
+    }
+    func updateUIViewController(_ uiViewController:UIActivityViewController,context:Context) {}
+}

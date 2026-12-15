@@ -46,7 +46,24 @@ jobs:
               assert [t.text for t in sheet.findall(".//{*}t")][-2:]==["=1+1","示例 <a> & b"]
               print("PASS OOXML spreadsheet")
           PY
-      - name: Type-check the device views
+      - name: Build unsigned iPhone executable
+        run: bash Build/ios.sh device
+      - name: Preserve the generic executable
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: device
+          path: out/AtlasDevice.zip
+          retention-days: 2
+          compression-level: 0
+          if-no-files-found: error
+      - name: Check simulator rendering and report navigation
+        run: bash Build/ios.sh simulator
+      - name: Save preview screenshots from fictional inputs
         if: always()
-        run: |
-          xcrun --sdk iphoneos swiftc -swift-version 5 -parse-as-library -target arm64-apple-ios17.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -whole-module-optimization -typecheck Sources/*.swift
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: previews
+          path: out/previews/*.png
+          retention-days: 2
+          compression-level: 0
+          if-no-files-found: warn

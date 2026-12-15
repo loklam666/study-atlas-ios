@@ -1,0 +1,69 @@
+#if ATLAS_PREVIEW && targetEnvironment(simulator)
+import SwiftUI
+import PDFKit
+
+struct PreviewFlow:View {
+    @Environment(Model.self) var model
+    let data:Catalog
+    let route = ProcessInfo.processInfo.environment["ATLAS_SCREEN"] ?? ""
+    var body:some View {
+        Group {
+            if let p = data.byID["sample-00-00"] {
+                switch route {
+                case "compare": NavigationStack { Comparison(data:data) }
+                case "college": NavigationStack { SchoolView(data:data,name:p.school,query:"",limits:Facets()) }
+                case "rank": NavigationStack { RankingView(data:data) }
+                case "admissions": NavigationStack { AdmissionsView(data:data) }
+                case "detail","courses","stats","nightDetail","apply":
+                    NavigationStack {
+                        ProgramView(data:data,project:p,topic:route == "stats" ? .stats :
+                                    (route == "courses" ? .courses : (route == "apply" ? .apply : .summary)))
+                    }
+                case "proof": Text("Validating").task { await verify() }
+                default: MainTabs(data:data)
+                }
+            }
+        }
+    }
+    @MainActor
+    func verify() async {
+        let path = FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0]
+        var stage = "native"
+        do {
+            let native = try await model.generate(.pdf,original:model.plan,scores:false,glass:false,name:"示例 A")
+            guard let pdf = PDFDocument(url:native.url),pdf.pageCount == 12,
+                  (pdf.page(at:3)?.string ?? "").count > 10 else { throw Issue.incomplete }
+            stage = "sheet"
+            let sheet = try await model.generate(.excel,original:model.plan,scores:false,glass:false,name:"示例 A")
+            guard try Data(contentsOf:sheet.url).starts(with:[0x50,0x4b]) else { throw Issue.incomplete }
+            stage = "allowlist"
+            let item = data.programs[0]
+            var test = Plan()
+            test.items = [Choice(item)]
+            test.learner["deskKey"] = "excluded-key"
+            test.learner["gpa"] = "3.789012"
+            let row = Detail(program:item.merging(["顾问解析":"excluded-value"],revision:1),timing:.null)
+            let report = try await PublicReport.make([row],plan:test,name:"Sample",scores:false,library:model.library)
+            let serialized = try report.encoded()
+            let contents = String(decoding:Data(base64Encoded:serialized) ?? Data(),as:UTF8.self)
+            guard !contents.contains("excluded-"), !contents.contains("3.789012") else { throw Issue.incomplete }
+            stage = "layout"
+            let js = """
+              window.OfflinePrint={setup:async()=>({pages:3}),page:async n=>{
+                const sheet=document.body;sheet.textContent="Sheet "+n+" Sample Report 选校项目";
+                return {width:1123,height:793,x:0,y:0,lines:1,links:[[0,0,100,20,(n+1)%3+1,""]]};
+              }};true;
+            """
+            let output = try await PrintLayout(runtime:js,css:"body{margin:0;}").render(report) { _ in }
+            stage = "links"
+            guard let file = PDFDocument(data:output),file.pageCount == 3,
+                  file.page(at:1)?.string?.contains("Sample") == true,
+                  let jump = file.page(at:0)?.annotations.first?.action as? PDFActionGoTo,
+                  jump.destination.page == file.page(at:1) else { throw Issue.incomplete }
+            try "PASS PDF and spreadsheet, 9 projects, 12 pages, internal links, privacy".write(to:path.appendingPathComponent("proof.txt"),atomically:true,encoding:.utf8)
+        } catch {
+            try? ("FAIL " + stage + " " + String(describing:error).prefix(200)).write(to:path.appendingPathComponent("proof.txt"),atomically:true,encoding:.utf8)
+        }
+    }
+}
+#endif
