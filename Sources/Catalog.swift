@@ -62,7 +62,7 @@ struct Catalog: Sendable {
 enum BrowseOrder: String, CaseIterable {
     case qs = "QS 排名", us = "全美排名", name = "院校名称", size = "项目最多"
 }
-struct Facets: Equatable, Sendable {
+struct Facets: Hashable, Sendable {
     var region = ""
     var group = ""
     var admission = ""

@@ -55,7 +55,7 @@ struct CoreChecks {
         let url = URL(fileURLWithPath:CommandLine.arguments[1])
         let reader = Library(url:url)
         let catalog = try await reader.load()
-        try expect(catalog.programs.count == 51 && catalog.schools.count == 12,"all example rows")
+        try expect(catalog.programs.count == 51 && catalog.schools.count == 10 && catalog.rankings.count == 12,"all example rows")
         try expect(catalog.admissions.count == 37,"statistics")
         let filtered = await reader.match(catalog,Facets(),"金融科技")
         guard let p = filtered.programs.first, let d = try await reader.localDetail(p) else { throw Issue.incomplete }

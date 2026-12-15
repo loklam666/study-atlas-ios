@@ -30,10 +30,13 @@ jobs:
           xcrun swiftc -version
           xcrun simctl list runtimes
           xcrun simctl list devices available | grep 'iPhone' | head -24
-          xcrun --sdk iphoneos swiftc -parse-as-library -target arm64-apple-ios17.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -typecheck - <<< 'import SwiftUI; import SQLite3; import Charts; struct Smoke: View { var body: some View { Text("Atlas") } }'
       - name: Exercise the core with generated fixtures
         run: |
           set -euo pipefail
           python3 Build/catalog.py "$RUNNER_TEMP/sample.sqlite"
           xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library Sources/{Domain,Transport,Session,Plan,Catalog,RemoteData}.swift Tests/Core.swift -lsqlite3 -o "$RUNNER_TEMP/checks"
           "$RUNNER_TEMP/checks" "$RUNNER_TEMP/sample.sqlite"
+      - name: Type-check the device views
+        if: always()
+        run: |
+          xcrun --sdk iphoneos swiftc -swift-version 5 -parse-as-library -target arm64-apple-ios17.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -typecheck Sources/*.swift

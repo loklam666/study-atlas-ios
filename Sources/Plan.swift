@@ -14,6 +14,8 @@ struct Choice:Codable, Equatable, Sendable, Identifiable {
         get { fields.val(key) }
         set { fields.put(key,newValue) }
     }
+    mutating func edit(_ key:String,_ value:String) { fields[key] = value.isEmpty ? nil : value }
+    mutating func finish() { fields = fields.mapValues(\.trimmed).filter { !$0.value.isEmpty } }
     init(_ p:Program) {
         fields = ["id":p.id,"cn":p.title,"en":p.english,"school":p.school,"region":p.region,"direction":p["专业方向"]]
             .filter{ !$0.value.isEmpty }
