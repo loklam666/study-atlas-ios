@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 app="$1"
+RUNNER_TEMP="${RUNNER_TEMP:-$PWD/out}"
 id=$(xcrun simctl list devices available -j | python3 -c '
 import sys,json
 d=json.load(sys.stdin)["devices"]
@@ -29,7 +30,8 @@ for route in signin home college projects detail apply courses stats admissions 
   export SIMCTL_CHILD_ATLAS_SCREEN="$route"
   xcrun simctl launch --terminate-running-process "$id" "$bundle" -AppleLanguages "(zh-Hans)" -AppleLocale zh_CN
   sleep 2.4
-  xcrun simctl io "$id" screenshot --type=png "out/previews/$route.png"
+  xcrun simctl io "$id" screenshot --type=png "$RUNNER_TEMP/$route.png"
+  sips -s format jpeg -s formatOptions 92 -Z 1840 "$RUNNER_TEMP/$route.png" --out "out/previews/$route.jpg" >/dev/null
 done
 if [ "$ok" != 1 ]; then
   echo "FAIL: no successful PDF receipt from the simulator."

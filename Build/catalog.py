@@ -1,5 +1,5 @@
 """Build a read-only catalogue. Only the demo inputs are checked in."""
-import base64
+import unicodedata
 import json
 from pathlib import Path
 import sqlite3
@@ -7,6 +7,13 @@ import sys
 
 def pack(x):
     return json.dumps(x, ensure_ascii=False,separators=(',',':')).encode()
+
+def terms(row,meta):
+    school=row.get('学校中文名','')
+    canonical=meta.get("schoolNames",{}).get(school,school)
+    values=[canonical,school,meta['aliases'].get(canonical,'')]
+    values.extend(str(row.get(k,'')) for k in ('学校英文名','项目中文名','项目英文名','学院','专业方向','标签','项目曾用名','项目ID'))
+    return ''.join(c for c in unicodedata.normalize('NFKD',''.join(values).casefold()) if c.isalnum())
 
 def build(dest, rows, details, stats, logos, ranks, meta):
     dest=Path(dest)
@@ -19,7 +26,9 @@ def build(dest, rows, details, stats, logos, ranks, meta):
         con.executescript("""
         PRAGMA page_size=8192;
         CREATE TABLE metadata(key TEXT PRIMARY KEY, data BLOB NOT NULL);
-        CREATE TABLE programs(id TEXT PRIMARY KEY, summary BLOB NOT NULL, detail BLOB NOT NULL);
+        CREATE TABLE summaries(id TEXT PRIMARY KEY, summary BLOB NOT NULL, terms TEXT NOT NULL);
+        CREATE TABLE details(id TEXT PRIMARY KEY, detail BLOB NOT NULL);
+        CREATE VIEW programs AS SELECT s.id, s.summary, d.detail FROM summaries s JOIN details d ON d.id=s.id;
         CREATE TABLE icons(key TEXT PRIMARY KEY, bytes BLOB NOT NULL);
         CREATE TABLE admissions(id TEXT PRIMARY KEY, data BLOB NOT NULL);
         """)
@@ -28,7 +37,8 @@ def build(dest, rows, details, stats, logos, ranks, meta):
         assert all(x['学校中文名'] and (x.get('项目中文名') or x.get('项目英文名')) for x in rows)
         meta={**meta,'total':len(rows),'rankings':[dict(key=k.split(':')[0],year=int(k.split(':')[1])) for k in ranks]}
         con.executemany("INSERT INTO metadata VALUES(?,?)",[(k,pack(v)) for k,v in {'index':meta,**ranks}.items()])
-        con.executemany("INSERT INTO programs VALUES(?,?,?)",((row["项目ID"],pack(row),pack(details[row["项目ID"]])) for row in rows))
+        con.executemany("INSERT INTO summaries VALUES(?,?,?)",((row["项目ID"],pack(row),terms(row,meta)) for row in rows))
+        con.executemany("INSERT INTO details VALUES(?,?)",((row["项目ID"],pack(details[row["项目ID"]])) for row in rows))
         con.executemany("INSERT INTO icons VALUES(?,?)", logos.items())
         con.executemany("INSERT INTO admissions VALUES(?,?)",((k,pack(v)) for k,v in stats.items() if k in ids))
         con.commit()
@@ -37,7 +47,7 @@ def build(dest, rows, details, stats, logos, ranks, meta):
     finally:
         con.close()
 
-def example(dest):
+def example(dest, repeat=1):
     schools=[
         ('弦港大学','Harbour University','中国香港','HU'),
         ('北川理工学院','North River Institute of Technology','美国','NRIT'),
@@ -72,6 +82,7 @@ def example(dest):
                 '申请要求':'持有相关专业学士学位，具备定量基础。\n准备个人陈述、推荐信及完整成绩单。',
                 'GPA要求':'二等一学位或同等学历','标化考试要求':'可选交 GRE 或 GMAT',
                 '课程设置说明':'完成四门核心课、两门方向课及个人研究项目。',
+                '课程方向分栏':'通用基础；数据建模；风险管理',
                 '课程列表':'高等统计学 / Advanced Statistics / 核心课程 / 通用基础\n数据结构与算法 / Algorithms and Data Structures / 核心课程 / 通用基础\n机器学习 / Machine Learning / 选修 / 数据建模\n定量风险管理 / Quantitative Risk Management / 选修 / 风险管理\n数据可视化 / Data Visualisation / 选修 / 数据建模#风险管理\n独立研究 / Independent Study / 项目'}} 
             if ix%3!=2:
                 stats[uid]={'source':'示例资料，仅用于界面验收','url':'https://example.org/','outcomeLabel':'入学人数',
@@ -79,7 +90,19 @@ def example(dest):
     for key in ['qs','the','arwu','usnews']:
         for year in [2027,2026,2025]:
             ranks[f'{key}:{year}']=[{'rank':j+2+(2027-year),'country':c,'matchedSchoolCn':s,'university':s,'abbreviation':u,'metrics':{'学术声誉':94-j,'师生比':87-j}} for j,(s,_,c,u) in enumerate(schools)]
+    if repeat>1:
+        # Exercise search and initial catalog restore at realistic scale without using real records.
+        original=tuple(rows)
+        for i in range(1,repeat):
+            for item in original:
+                old=item["项目ID"]
+                key=f"{old}-{i}"
+                group=i%20
+                title=item["项目中文名"]+f" · {i}"
+                rows.append({**item,"项目ID":key,"项目中文名":title,"学校中文名":item["学校中文名"]+f" {group}","学校英文名":item["学校英文名"]+f" {group}"})
+                details[key]=details[old]
+                if i<30 and old in stats:stats[key]=stats[old]
     build(dest,rows,details,stats,{},ranks,{'stamp':'2026-12-01T00:00:00Z','ranks':pos,'aliases':{s:u for s,_,_,u in schools}})
 
 if __name__=='__main__':
-    example(sys.argv[1])
+    example(sys.argv[1], 200 if sys.argv[2:]==["--scale"] else 1)

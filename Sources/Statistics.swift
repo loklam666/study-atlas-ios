@@ -5,6 +5,12 @@ struct StatisticsPanel:View {
     let admission:Admission
     @State private var choice:Int?
     @State private var year:String?
+    init(admission:Admission,preferChina:Bool = false) {
+        self.admission = admission
+        let first = preferChina ? admission.groups.first { $0.name.contains("中国") } : admission.defaultGroup
+        _choice = State(initialValue:first?.id)
+        _year = State(initialValue:first?.latest?.year)
+    }
     private var picked:Cohort? { admission.groups.first { $0.id == choice } ?? admission.defaultGroup }
     var body:some View {
         VStack(alignment:.leading,spacing:12) {
@@ -13,7 +19,7 @@ struct StatisticsPanel:View {
                     ScrollView(.horizontal,showsIndicators:false) {
                         HStack(spacing:7) {
                             ForEach(admission.groups) { item in
-                                Pill(item.name,group.id == item.id) { choice = item.id; year = nil }
+                                Pill(item.name,group.id == item.id) { choice = item.id; year = item.latest?.year }
                             }
                         }
                     }
@@ -199,7 +205,7 @@ struct AdmissionsView:View {
                     ForEach(rows.prefix(limit)) { p in
                         if let a = data.admissions[p.id] {
                             NavigationLink {
-                                ScrollView { StatisticsPanel(admission:a).padding(14) }
+                                ScrollView { StatisticsPanel(admission:a,preferChina:onlyChina).padding(14) }
                                     .listCanvas().sceneTitle(p.title).toolbar {
                                         ToolbarItem(placement:.topBarTrailing) {
                                             NavigationLink(value:Screen.program(p.id)) { Text("项目") }

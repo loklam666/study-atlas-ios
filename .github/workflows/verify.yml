@@ -34,8 +34,9 @@ jobs:
         run: |
           set -euo pipefail
           python3 Build/catalog.py "$RUNNER_TEMP/sample.sqlite"
-          xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library Sources/{Domain,Transport,Session,Plan,Catalog,RemoteData,Sheet}.swift Tests/Core.swift -lsqlite3 -o "$RUNNER_TEMP/checks"
-          "$RUNNER_TEMP/checks" "$RUNNER_TEMP/sample.sqlite"
+          python3 Build/catalog.py "$RUNNER_TEMP/scaled.sqlite" --scale
+          xcrun --sdk macosx swiftc -O -swift-version 5 -parse-as-library Sources/{Domain,Transport,Session,Plan,Catalog,RemoteData,Sheet}.swift Tests/Core.swift -lsqlite3 -o "$RUNNER_TEMP/checks"
+          "$RUNNER_TEMP/checks" "$RUNNER_TEMP/sample.sqlite" "$RUNNER_TEMP/scaled.sqlite"
           python3 - <<'PY'
           import zipfile,os,xml.etree.ElementTree as E
           with zipfile.ZipFile(os.path.join(os.environ["RUNNER_TEMP"],"sample.xlsx")) as z:
@@ -63,7 +64,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: previews
-          path: out/previews/*.png
+          path: out/previews/*.jpg
           retention-days: 2
           compression-level: 0
           if-no-files-found: warn

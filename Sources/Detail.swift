@@ -258,13 +258,13 @@ struct Courses:View {
     @State private var term = ""
     @State private var items = [Lesson]()
     private var tags:[String] {
-        let typed = project["课程方向分栏"].components(separatedBy:CharacterSet(charactersIn:";；\n")).map(\.trimmed)
+        let typed = Lesson.declared(project)
         return (typed + items.flatMap(\.tracks)).filter { !$0.isEmpty }.unique
     }
     var body:some View {
         let q = term.indexed
         let list = items.filter { row in
-            (track.isEmpty || row.tracks.contains(track) || row.tracks.isEmpty) &&
+            (track.isEmpty || row.tracks.contains(track) || row.shared) &&
             (q.isEmpty || [row.title,row.english,row.group].joined().indexed.contains(q))
         }
         let byType = Dictionary(grouping:list) { $0.group.or("项目课程") }
@@ -281,7 +281,7 @@ struct Courses:View {
                         HStack {
                             Text("当前 \(list.count) / \(items.count) 门").font(.caption.weight(.semibold))
                             Spacer()
-                            if !track.isEmpty { Text("含未分方向的课程").font(.caption2) }
+                            if !track.isEmpty { Text("含共同及未分方向课程").font(.caption2) }
                         }.foregroundStyle(Color.ink).padding(.horizontal,10).padding(.vertical,5).surface(12)
                         if list.isEmpty { Empty("没有匹配的课程") }
                         ForEach(list.map { $0.group.or("项目课程") }.unique,id:\.self) { group in
@@ -291,6 +291,9 @@ struct Courses:View {
                                         Text(lesson.title).font(.subheadline.weight(.semibold)).textSelection(.enabled)
                                         if !lesson.english.isEmpty {
                                             Text(lesson.english).font(.footnote).foregroundStyle(Color.mutedInk).textSelection(.enabled)
+                                        }
+                                        if !lesson.note.isEmpty {
+                                            Text(lesson.note).font(.caption).foregroundStyle(Color.mutedInk).textSelection(.enabled)
                                         }
                                         if !lesson.tracks.isEmpty {
                                             let tint = Color.track(all.firstIndex(of:lesson.tracks.first ?? "") ?? 0)
@@ -315,7 +318,7 @@ struct Courses:View {
                 }.padding(.horizontal,14).padding(.vertical,8)
             }.scrollDismissesKeyboard(.interactively)
         }
-        .task(id:project["课程列表"]) {
+        .task(id:[project["课程列表"],project["课程方向分栏"]]) {
             let p = project
             let parsed = await Task.detached { Lesson.parse(p) }.value
             guard !Task.isCancelled else { return }

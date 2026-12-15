@@ -120,7 +120,16 @@ struct Program: Identifiable, Sendable, Hashable {
     let search: String
     let rank: Int
     let revision: Int
-    init(_ f: Fields, revision: Int = 0, aliases: Fields = [:]) {
+    init(_ input: Fields, revision: Int = 0, aliases: Fields = [:], standings:[String:[String:Int]] = [:],terms:String? = nil) {
+        var f = input
+        let labels = standings[Self.canonical(f.val("学校中文名"))]
+        let year = f.val("QS年份").replacingOccurrences(of:"QS",with:"").trimmed
+        let explicit = Self.ranking(f.val("QS2027排名"))
+        let previous = year.isEmpty || year == Product.current.season ? Self.ranking(f.val("QS排名")) : nil
+        let actual = labels != nil ? labels?["qs"] : (explicit ?? previous)
+        f["QS排名"] = actual.map { String($0) }
+        f["QS2027排名"] = actual.map { String($0) }
+        f["QS年份"] = actual == nil ? nil : ("QS" + Product.current.season)
         id = f.val("项目ID")
         fields = f
         let raw = f.val("学校中文名")
@@ -130,7 +139,7 @@ struct Program: Identifiable, Sendable, Hashable {
         rank = Self.ranking(f.val("QS2027排名").or(f.val("QS排名"))) ?? Int.max
         let index = [school,raw,aliases[school] ?? "", f.val("学校英文名"),title,f.val("项目英文名"),
                      f.val("学院"),f.val("专业方向"),f.val("标签"),f.val("项目曾用名"),id]
-        search = index.joined(separator: " ").indexed
+        search = terms.flatMap { $0.isEmpty ? nil : $0 } ?? index.joined(separator: " ").indexed
     }
     static func canonical(_ name: String) -> String {
         Product.current.schoolNames[name.trimmed] ?? name.trimmed
@@ -148,7 +157,10 @@ struct Program: Identifiable, Sendable, Hashable {
     var duration: String { [self["项目时长"],self["入学时间"]].joinedNonempty() }
     var link: URL? { self["项目官网"].safeLink }
     func merging(_ values: Fields, revision rev: Int) -> Self {
-        Self(fields.merging(values) { _, b in b }, revision: rev)
+        var incoming = values
+        // Campus-level rankings are resolved once by the catalog, not by older detail payloads.
+        for k in ["QS排名","QS年份","QS2027排名","US News排名"] { incoming.removeValue(forKey:k) }
+        return Self(fields.merging(incoming) { _, b in b }, revision: rev)
     }
     static func <(a: Self, b: Self) -> Bool {
         if a.rank != b.rank { return a.rank < b.rank }
@@ -165,16 +177,55 @@ struct Lesson: Identifiable, Hashable, Sendable {
     let english: String
     let group: String
     let tracks: [String]
+    let shared: Bool
+    let note: String
+    private static func common(_ s:String) -> Bool {
+        ["共同","共同要求","共同核心","共同课程","共通要求","项目共同要求","全部","所有方向","全部方向",
+         "共同培养路径","all","all tracks","all track"].contains(s.trimmed.lowercased())
+    }
+    static func declared(_ p:Program) -> [String] {
+        p["课程方向分栏"].lines.flatMap {
+            $0.components(separatedBy:CharacterSet(charactersIn:";；"))
+        }.map {
+            $0.replacingOccurrences(of:#"\s*[（(]\s*\d+\s*[）)]\s*$"#,with:"",options:.regularExpression).trimmed
+        }.filter { !$0.isEmpty && !common($0) }.unique
+    }
     static func parse(_ p: Program) -> [Lesson] {
-        p["课程列表"].lines.enumerated().compactMap { n, line in
-            let items = line.components(separatedBy: " / ").map(\.trimmed)
-            guard let title = items.first else { return nil }
+        let offered = declared(p)
+        return p["课程列表"].lines.enumerated().compactMap { n, line in
+            let items = line.components(separatedBy:" / ").map(\.trimmed)
+            guard var title = items.first else { return nil }
             let english = items.count >= 2 ? items[1] : ""
-            let type = items.count >= 3 ? items[2] : ""
-            let tracks = items.dropFirst(3).joined(separator: " / ").components(separatedBy:"#")
-                .map(\.trimmed).filter { !$0.isEmpty }.unique
+            var type = items.count >= 3 ? items[2] : ""
+            if items.count == 1, title.hasPrefix("核心课程｜") || title.hasPrefix("选修课程｜"),
+               let sep = title.firstIndex(of:"｜") {
+                type = String(title[..<sep])
+                title = String(title[title.index(after:sep)...]).trimmed
+            }
             guard !title.isEmpty || !english.isEmpty else { return nil }
-            return Lesson(id:n,title:title.or(english),english:title.isEmpty ? "" : english,group:type,tracks:tracks)
+            // Direction tags, credit values and comments may all follow the course type.
+            // Keep comments as text, and never put them in the direction selector.
+            let tail = items.dropFirst(3)
+            var tagged = [String]()
+            var shared = common(type)
+            let exact = Set(offered)
+            for part in tail {
+                if part.contains("#") {
+                    for tag in part.components(separatedBy:"#").map(\.trimmed) where !tag.isEmpty {
+                        if common(tag) { shared = true }
+                        else { tagged.append(tag) }
+                    }
+                } else if common(part) { shared = true }
+                else if exact.contains(part) { tagged.append(part) }
+            }
+            if tagged.isEmpty && !shared && !offered.isEmpty {
+                let info = items.dropFirst(2).joined(separator:" ")
+                tagged = offered.filter { info.localizedCaseInsensitiveContains($0) }
+            }
+            let tracks = tagged.unique
+            let notes = tail.filter { !$0.isEmpty && !$0.contains("#") && !common($0) && !tracks.contains($0) && $0 != type }
+            return Lesson(id:n,title:title.or(english),english:title.isEmpty ? "" : english,group:type,
+                          tracks:tracks,shared:shared || tracks.isEmpty,note:notes.unique.joinedNonempty())
         }
     }
 }

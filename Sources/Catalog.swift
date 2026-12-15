@@ -21,6 +21,7 @@ struct Catalog: Sendable {
     let groups: [String]
     let stamp: String
     let keywords: [String:String]
+    let exactNames:[String:Set<String>]
     init(_ entries:[Program], stamp:String, aliases:Fields = [:], standings:[String:[String:Int]] = [:],
          admissions:[String:Admission] = [:], rankings:[Ranking] = []) throws {
         guard !entries.isEmpty, entries.allSatisfy({ !$0.id.isEmpty && !$0.school.isEmpty && !$0.title.isEmpty }),
@@ -49,6 +50,14 @@ struct Catalog: Sendable {
             (priority.firstIndex(of:a) ?? 99, a) < (priority.firstIndex(of:b) ?? 99, b)
         }
         groups = Set(entries.map(\.group).filter { !$0.isEmpty }).sorted()
+        var exact = [String:Set<String>]()
+        for s in all {
+            let shorts = (aliases[s.name] ?? "").split(separator:" ").map { String($0) }.filter {
+                ($0.count < 7 && ($0.allSatisfy(\.isUppercase) || $0.allSatisfy({ !$0.isASCII })))
+            }
+            for alias in shorts + [s.name,s.english] where !alias.isEmpty { exact[alias.indexed,default:[]].insert(s.name) }
+        }
+        exactNames = exact
         keywords = Dictionary(uniqueKeysWithValues:all.map { ($0.name,[$0.name,$0.english,aliases[$0.name] ?? ""].joined().indexed) })
     }
     func nameMatches(_ name:String, _ query:String) -> Bool {
@@ -78,9 +87,11 @@ struct Facets: Hashable, Sendable {
     }
     func filter(_ all:[Program], in data:Catalog, query:String, school:String? = nil, faculty:String? = nil) -> [Program] {
         let parts = query.split(whereSeparator: \.isWhitespace).map { String($0).indexed }.filter { !$0.isEmpty }
+        let schools = parts.compactMap { data.exactNames[$0] }
         let items = all.filter { p in
             if let school, p.school != school { return false }
             if let faculty, p.faculty != faculty { return false }
+            if !schools.allSatisfy({ $0.contains(p.school) }) { return false }
             return matches(p,data) && parts.allSatisfy { p.search.contains($0) }
         }
         switch order {
@@ -191,9 +202,9 @@ actor Library {
         var programs: [Program] = []
         programs.reserveCapacity(meta["total"].int ?? 0)
         let decode = JSONDecoder()
-        try r.query("SELECT summary FROM programs") { stmt in
+        try r.query("SELECT summary,terms FROM summaries") { stmt in
             let fields = try decode.decode(Fields.self,from:CatalogFile.bytes(stmt,0))
-            programs.append(Program(fields,aliases:aliases))
+            programs.append(Program(fields,aliases:aliases,standings:positions,terms:String(decoding:CatalogFile.bytes(stmt,1),as:UTF8.self)))
         }
         guard meta["total"].int == programs.count else { throw Issue.incomplete }
         let value = try Catalog(programs,stamp:meta["stamp"].string,aliases:aliases,
@@ -208,7 +219,7 @@ actor Library {
         if let d = cachedDetails[program.id], d.program.revision >= program.revision, d.program.school == program.school {
             return d
         }
-        let bytes = try file().one("SELECT detail FROM programs WHERE id=?",program.id)
+        let bytes = try file().one("SELECT detail FROM details WHERE id=?",program.id)
         guard !bytes.isEmpty else { return nil }
         let data = try Value.decode(bytes)
         guard (data["revision"].int ?? 0) >= program.revision, !data["fields"].object.isEmpty else { return nil }
@@ -238,7 +249,7 @@ actor Library {
             let id = v["项目ID"].string
             guard !id.isEmpty, full ? entries[id] == nil : id == item["id"].string else { throw Issue.incomplete }
             let fields = v.fields.filter { key,_ in Self.summaryKeys.contains(key) }
-            entries[id] = Program(fields,revision:item["revision"].int ?? 0,aliases:catalog.aliases)
+            entries[id] = Program(fields,revision:item["revision"].int ?? 0,aliases:catalog.aliases,standings:catalog.standings)
         }
         guard entries.count == count else { throw Issue.incomplete }
         return try catalog.refreshed(Array(entries.values),stamp:stamp)

@@ -57,10 +57,25 @@ struct CoreChecks {
         let catalog = try await reader.load()
         try expect(catalog.programs.count == 51 && catalog.schools.count == 10 && catalog.rankings.count == 12,"all example rows")
         try expect(catalog.admissions.count == 37,"statistics")
+        let precise = await reader.match(catalog,Facets(),"NriT 机器人")
+        try expect(precise.programs.count == 1 && precise.programs.first?.school == "北川理工学院","acronym with subject")
+        let alias = await reader.match(catalog,Facets(),"cu")
+        try expect(alias.programs.count == 6 && alias.programs.allSatisfy { $0.school == "澄湖大学" },"short school alias")
+        let row = ["学校中文名":"北川理工学院","QS年份":"QS2023","QS排名":"98"]
+        try expect(Program(row).rank == Int.max,"previous season rank not reused")
+        let resolved = Program(row,standings:["北川理工学院":["qs":12]])
+        try expect(resolved.merging(["QS2027排名":"98"],revision:1).rank == 12,"detail cannot override campus rank")
+        let unlisted = Program(row.merging(["QS2027排名":"98"]){ _,b in b },standings:["北川理工学院":["us":13]])
+        try expect(unlisted.rank == Int.max && unlisted["QS排名"].isEmpty,"national only")
         let filtered = await reader.match(catalog,Facets(),"金融科技")
         guard let p = filtered.programs.first, let d = try await reader.localDetail(p) else { throw Issue.incomplete }
         try expect(filtered.programs.count > 2 && d.lessons.count == 6,"catalog and course matching")
         try expect(d.lessons.contains{ $0.tracks.count == 2 },"cross-listed courses")
+        let courses = Lesson.parse(Program(["课程方向分栏":"策略 (1)；计算；共同要求",
+              "课程列表":"算法 / Methods / 选修 / 3 学分 / #策略 / #计算\n分析 / Analysis / 必修 / 共同\n核心课程｜导论"]))
+        try expect(courses.count == 3 && courses[0].tracks == ["策略","计算"] && courses[0].note == "3 学分"
+            && courses[1].shared && courses[1].tracks.isEmpty && courses[2].title == "导论" && courses[2].group == "核心课程",
+            "track tags separated from credit notes and shared rows")
         try expect(catalog.admissions[p.id]?.groups.count == 2,"cohorts")
         try expect(ChanceBand(0.70) == .mid && ChanceBand(0.40) == .mid && ChanceBand(0.701) == .high &&
                    ChanceBand(0.399) == .low,"rate boundaries")
@@ -102,6 +117,18 @@ struct CoreChecks {
         let spreadsheet = try Workbook.data([["列 A","列 B"],["=1+1","示例 <a> & b"]])
         try spreadsheet.write(to:url.deletingLastPathComponent().appendingPathComponent("sample.xlsx"))
         try await checkLogin()
+        if CommandLine.arguments.count > 2 {
+            let large = Library(url:URL(fileURLWithPath:CommandLine.arguments[2]))
+            let begin = Date()
+            let data = try await large.load()
+            let loaded = Date()
+            try expect(data.programs.count == 10_200 && data.admissions.count == 1_110,"large dataset")
+            let filtered = await large.match(data,Facets(region:"英国"),"金融 科技")
+            let search = Int(-loaded.timeIntervalSinceNow * 1000)
+            try expect(filtered.programs.count == 600,"region plus keywords on large dataset")
+            try expect(try await large.localDetail(data.programs[5000])?.lessons.count == 6,"lazy detail on large dataset")
+            print("PASS large sample load \(Int(loaded.timeIntervalSince(begin)*1000)) ms, search \(search) ms")
+        }
         print("PASS catalog, filters, statistics, course groups, role separation, concurrency, reuse, credentials")
     }
     static func checkLogin() async throws {
@@ -134,6 +161,17 @@ struct CoreChecks {
         try expect(await service.attempts() == 1,"single token rotation")
         let rotation = try JSONDecoder().decode(Session.self,from:vault.read() ?? Data())
         try expect(rotation.started == s.started,"refresh cannot extend sign-in window")
+        let restored = Cloud(product:product,cache:vault,network:service)
+        try expect(try await restored.restore()?.id == a.id,"sign in survives relaunch")
+        var isolated = product
+        isolated.api = "https://config.invalid"
+        let separate = MemoryVault()
+        try separate.save(try vault.read() ?? Data())
+        do {
+            _ = try await Cloud(product:isolated,cache:separate,network:service).restore()
+            throw Issue.incomplete
+        } catch Issue.expired {}
+        try expect(try separate.read() == nil,"session cannot cross deployments")
         await service.outages(true)
         do { _ = try await cloud.restore(); throw Issue.incomplete } catch Issue.connectivity {}
         try expect(try vault.read() != nil,"transport failure does not clear login")
