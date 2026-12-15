@@ -6,12 +6,12 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ios-verify
+  group: ios-verify-26
   cancel-in-progress: false
 jobs:
   iphone:
     if: github.repository_id == '1497599752' && !github.event.repository.private
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
