@@ -4,6 +4,7 @@ struct ExploreView:View {
     @Environment(Model.self) var model
     @Environment(\.dynamicTypeSize) var textSize
     @AppStorage("layout") private var layout = Layout.grid
+    @AppStorage("density") private var density = Density.relaxed
     @State private var searchResults = Results()
     @State private var filtering = false
     @State private var lastQuery:Request?
@@ -93,12 +94,17 @@ struct ExploreView:View {
                 }
                 Divider().frame(height:16)
                 Menu {
-                    Picker("排列方式",selection:$layout) {
-                        ForEach(Layout.allCases,id:\.self) { Label($0.rawValue,systemImage:$0.symbol).tag($0) }
+                    if !model.showPrograms {
+                        Picker("院校排列",selection:$layout) {
+                            ForEach(Layout.allCases,id:\.self) { Label($0.rawValue,systemImage:$0.symbol).tag($0) }
+                        }
+                    }
+                    Picker("显示大小",selection:$density) {
+                        ForEach(Density.allCases,id:\.self) { Text($0.rawValue).tag($0) }
                     }
                     NavigationLink(value:Screen.settings) { Label("字号和外观",systemImage:"textformat.size") }
                 } label: {
-                    Image(systemName:layout.symbol).frame(width:46,height:42).contentShape(Rectangle())
+                    Image(systemName:model.showPrograms ? "textformat.size" : layout.symbol).frame(width:46,height:42).contentShape(Rectangle())
                 }.accessibilityLabel("布局方式")
             }.font(.body.weight(.medium)).foregroundStyle(Color.ink).floating()
         }.frame(minHeight:50).padding(.horizontal,16)
@@ -123,7 +129,7 @@ struct ExploreView:View {
                         .buttonStyle(.borderedProminent)
                 }.padding()
             } else if model.showPrograms {
-                LazyVStack(spacing:10) {
+                LazyVStack(spacing:density == .dense ? 7 : 10) {
                     ForEach(rows.programs.prefix(limit)) { p in
                         ProgramRow(program:p,data:data)
                     }

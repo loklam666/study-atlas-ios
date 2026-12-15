@@ -204,8 +204,21 @@ struct PlanReview:View {
     @Environment(Model.self) var model
     @Environment(\.dismiss) var dismiss
     let data:Catalog
+    @State var dates = false
     var body:some View {
         NavigationStack {
+            VStack(spacing:0) {
+                Picker("核对内容",selection:$dates) {
+                    Text("定位和资料").tag(false)
+                    Text("申请时间表").tag(true)
+                }.pickerStyle(.segmented).padding(.horizontal,16).padding(.vertical,8)
+                if dates { DeadlineBoard(data:data) }
+                else { fields }
+            }.sceneTitle("清单核对")
+                .toolbar { ToolbarItem(placement:.confirmationAction) { Button("完成") { dismiss() } } }
+        }
+    }
+    private var fields:some View {
             List {
                 Section("项目定位") {
                     ForEach(Choice.levels,id:\.self) { level in
@@ -226,8 +239,127 @@ struct PlanReview:View {
                         }
                     }
                 } header:{ Text("目录字段完整性") } footer:{ Text("这里只核对基础字段是否留空。申请资格和日期请另查最新官网。") }
-            }.sceneTitle("清单核对")
-                .toolbar { ToolbarItem(placement:.confirmationAction) { Button("完成") { dismiss() } } }
+            }
+    }
+}
+
+private struct DeadlineBoard:View {
+    @Environment(Model.self) private var model
+    let data:Catalog
+    private struct Row:Identifiable {
+        var id:String { choice.id }
+        let choice:Choice
+        let day:IntakeDate?
+        let season:String
+        let note:String
+        let url:URL?
+        init(choice:Choice,project:Program?,detail:Detail?,today:String) {
+            self.choice = choice
+            let item = detail?.program ?? project
+            let events = detail?.events ?? []
+            let review = detail?.needsReview ?? true
+            self.day = IntakeDate.upcoming(events,review:review,day:today)
+            self.season = detail?.season ?? ""
+            self.url = item?["申请时间来源"].safeLink ?? item?.link
+            if project == nil { note = "院校或项目有变化，请重新核对" }
+            else if detail == nil { note = "暂未取得时间资料" }
+            else if review { note = "本季日期待核实" }
+            else if let day { note = [day.label,day.context,day.clock].joinedNonempty() }
+            else if events.contains(where:\.finalDay) { note = "仅收录了较早的截止日期" }
+            else if item?["录取机制"].contains("滚动") == true { note = "滚动录取，请确认名额" }
+            else { note = "未收录明确的截止日期" }
         }
+    }
+    @State private var rows = [Row]()
+    @State private var loading = true
+    @State private var message = ""
+    @State private var limit = 60
+    @State private var ask = 0
+    var body:some View {
+        let soon = rows.filter { $0.day != nil }
+        let unknown = rows.filter { $0.day == nil }
+        let choices = Array(model.plan.ordered(data).prefix(limit))
+        List {
+            Section {
+                HStack {
+                    if loading { ProgressView() }
+                    Text(loading ? "正在核对日期" : message)
+                        .font(.caption).foregroundStyle(Color.mutedInk)
+                    Spacer()
+                    if !model.previews {
+                        Button("核对最新") { ask += 1 }.font(.footnote.weight(.medium)).disabled(loading)
+                    }
+                }
+                Text("每个项目列出最近一个申请截止日，按学校公布的日期排列。不同身份和地区可能适用不同轮次，递交前请核对时区、资格和官网说明。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            if !soon.isEmpty {
+                Section("近期截止 · " + String(soon.count)) {
+                    ForEach(soon) { entry in cell(entry) }
+                }
+            }
+            if !unknown.isEmpty {
+                Section("需核对或未公布 · " + String(unknown.count)) {
+                    ForEach(unknown) { entry in cell(entry) }
+                }
+            }
+            if choices.count < model.plan.items.count {
+                Button("已查 \(choices.count) / \(model.plan.items.count) 项，继续查看") { limit += 60 }
+                    .disabled(loading)
+            }
+        }
+        .task(id:Check(plan:choices,stamp:data.stamp,nonce:ask)) { await refresh(choices) }
+    }
+    private struct Check:Equatable { let plan:[Choice]; let stamp:String; let nonce:Int }
+    private func cell(_ row:Row) -> some View {
+        VStack(alignment:.leading,spacing:6) {
+            HStack {
+                if let day = row.day {
+                    Text(day.date).font(.headline).monospacedDigit().foregroundStyle(Color.brand)
+                }
+                if !row.season.isEmpty { Text(row.season).font(.caption).foregroundStyle(Color.mutedInk) }
+            }
+            HStack(spacing:10) {
+                BadgeImage(school:row.choice.school,size:34)
+                VStack(alignment:.leading,spacing:3) {
+                    Text(row.choice.school).font(.caption.weight(.medium)).foregroundStyle(Color.mutedInk)
+                    Text(data.byID[row.id]?.title ?? row.choice.title).font(.subheadline.weight(.semibold))
+                }
+            }
+            Text(row.note).font(.footnote).foregroundStyle(Color.mutedInk)
+            if let url = row.url { QuickLink(label:"核对官网",url:url) }
+        }.padding(.vertical,5)
+    }
+    private func refresh(_ choices:[Choice]) async {
+        guard let who = model.account else { return }
+        let key = model.accountEpoch
+        loading = true
+        var details = [String:Detail]()
+        for choice in choices {
+            guard !Task.isCancelled, key == model.accountEpoch else { return }
+            if let project = choice.live(in:data) {
+                if let cached = model.cached(project) { details[choice.id] = cached }
+                else { details[choice.id] = try? await model.library.localDetail(project) }
+            }
+        }
+        var status = "已保存的项目资料 · " + String(choices.count) + " 项"
+        if ask > 0 && !model.previews {
+            do {
+                let projects = choices.compactMap { $0.live(in:data) }
+                let live = try await model.cloud.details(who,programs:projects)
+                for item in live { details[item.program.id] = item }
+                status = "刚刚核对了 " + String(live.count) + " 个在库项目"
+            } catch is CancellationError { return }
+            catch Issue.expired { if key == model.accountEpoch { await model.failure(Issue.expired) }; return }
+            catch { status = "暂未连上，显示已保存的资料" }
+        }
+        guard key == model.accountEpoch, !Task.isCancelled else { return }
+        let today = dayStamp()
+        let computed = choices.map { choice in
+            Row(choice:choice,project:choice.live(in:data),detail:details[choice.id],today:today)
+        }
+        rows = computed.sorted { ($0.day?.date ?? "9999",$0.choice.school) < ($1.day?.date ?? "9999",$1.choice.school) }
+        message = status
+        loading = false
     }
 }

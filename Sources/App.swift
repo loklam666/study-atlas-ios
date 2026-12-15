@@ -12,7 +12,7 @@ struct StudyAtlasApp:App {
         let defaults = UserDefaults.standard
         let route = ProcessInfo.processInfo.environment["ATLAS_SCREEN"] ?? ""
         defaults.set(route == "night" || route == "nightDetail" ? Appearance.night.rawValue : Appearance.alpine.rawValue,forKey:"wallpaper")
-        defaults.set(route == "large" ? Density.large.rawValue : Density.relaxed.rawValue,forKey:"density")
+        defaults.set((route == "large" ? Density.large : (route == "compact" ? Density.dense : Density.relaxed)).rawValue,forKey:"density")
         defaults.set(Layout.grid.rawValue,forKey:"layout")
     }
     #endif
@@ -81,6 +81,11 @@ struct RootView:View {
         .alert(item:$m.message) { message in
             Alert(title:Text(message.title),message:Text(message.text),dismissButton:.default(Text("知道了")))
         }
+        #if ATLAS_PREVIEW && targetEnvironment(simulator)
+        .task(id:model.phase) {
+            if model.previews && (model.phase == .signedOut || model.phase == .ready) { await PreviewFlow.signal() }
+        }
+        #endif
         .task { await model.bootstrap() }
         .task(id:model.accountEpoch) {
             guard model.phase == .ready, !model.previews else { return }

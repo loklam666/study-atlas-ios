@@ -79,6 +79,16 @@ struct CoreChecks {
         try expect(catalog.admissions[p.id]?.groups.count == 2,"cohorts")
         try expect(ChanceBand(0.70) == .mid && ChanceBand(0.40) == .mid && ChanceBand(0.701) == .high &&
                    ChanceBand(0.399) == .low,"rate boundaries")
+        let rounds = IntakeDate.list(.object(["rounds":.array([
+            .strings(["name":"第二轮","deadline":"2027-02-21"]),.strings(["name":"第一轮","deadline":"2027-01-13"]),
+            .strings(["name":"错误日期","deadline":"2027-02-29"])])]))
+        try expect(rounds.count == 2 && rounds[0].label == "第一轮","older round format sorted and date checked")
+        try expect(IntakeDate.list(.strings(["deadline_at":"2028-02-29"])).count == 1,"single leap day")
+        let dates = IntakeDate.list(.object(["events":.array([
+            .strings(["date":"2027-01-01","kind":"decision"]),.strings(["date":"2027-01-02","kind":"recommendation"]),
+            .strings(["date":"2027-01-03","kind":"deadline"]),.strings(["date":"2027-01-03","kind":"deadline"])])]))
+        try expect(dates.count == 3 && IntakeDate.upcoming(dates,review:false,day:"2027-01-01")?.date == "2027-01-03"
+            && IntakeDate.upcoming(dates,review:true,day:"2027-01-01") == nil,"only verified application deadlines")
         let hidden = Annual(.object(["hideRate":.flag(true),"publishedRate":.number(0.99)]))
         try expect(hidden.rate == nil && Annual(.object(["applications":.count(0),"offers":.count(0)])).rate == nil,"private/empty rates")
         try expect("javascript:alert(1)".safeLink == nil && ("https://" + "abc@example.org").safeLink == nil,"unsafe links")

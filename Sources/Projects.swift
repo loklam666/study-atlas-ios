@@ -107,7 +107,64 @@ struct ProgramRow:View {
     @State private var editing = false
     @State private var askRemove = false
     private var picked:Bool { model.selected.contains(program.id) }
+    @Environment(\.dynamicTypeSize) private var textSize
     var body:some View {
+        Group {
+            if density == .dense && textSize < .xxLarge { compactRow }
+            else { fullRow }
+        }
+        .sheet(isPresented:$editing) {
+            if let item = asChoice { EditChoice(choice:item) }
+        }
+        .confirmationDialog("从当前清单移出该项目？",isPresented:$askRemove,titleVisibility:.visible) {
+            Button("移出清单",role:.destructive) { model.remove(program.id) }
+            Button("取消",role:.cancel) {}
+        } message: { Text(program.title) }
+    }
+    private var compactRow:some View {
+        HStack(spacing:7) {
+            NavigationLink(value:Screen.program(program.id)) {
+                VStack(alignment:.leading,spacing:5) {
+                    HStack(spacing:6) {
+                        BadgeImage(school:program.school,size:22)
+                        Text(program.school).font(.caption.weight(.semibold)).foregroundStyle(Color.brand).lineLimit(1)
+                        if program.rank != Int.max { Text("QS #"+String(program.rank)).font(.caption2).foregroundStyle(Color.mutedInk) }
+                        Spacer(minLength:0)
+                        if let y = data.admissions[program.id]?.defaultGroup?.latest { RateLabel(row:y).fixedSize() }
+                    }
+                    Text(program.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                    if !program.english.isEmpty && program.english != program.title {
+                        Text(program.english).font(.caption).foregroundStyle(Color.mutedInk).lineLimit(1)
+                    }
+                    Text([program.faculty,program.duration].joinedNonempty())
+                        .font(.caption).foregroundStyle(Color.mutedInk).lineLimit(1)
+                }.padding(.vertical,10).frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
+            }.invisibleLink()
+            VStack(spacing:1) {
+                Button {
+                    if picked { askRemove = true } else { model.set(Choice(program)) }
+                } label:{
+                    Image(systemName:picked ? "bookmark.fill" : "bookmark")
+                        .foregroundStyle(picked ? Color.brand : Color.ink)
+                        .frame(width:44,height:44).contentShape(Rectangle())
+                }.accessibilityLabel((picked ? "移出清单，" : "加入清单，") + program.title)
+                if let item = asChoice, model.teacher {
+                    Button { editing = true } label: {
+                        Text(item.position).font(.caption2.weight(.medium)).foregroundStyle(Color.level(item.position))
+                            .lineLimit(1).minimumScaleFactor(0.75).frame(minWidth:44,minHeight:44).contentShape(Rectangle())
+                    }.accessibilityLabel("定位与备注，" + item.position)
+                } else {
+                    let added = model.comparing.contains(program.id)
+                    Button { model.compare(program.id) } label: {
+                        Image(systemName:added ? "rectangle.split.2x1.fill" : "rectangle.split.2x1")
+                            .foregroundStyle(added ? Color.brand : Color.mutedInk)
+                            .frame(width:44,height:44).contentShape(Rectangle())
+                    }.accessibilityLabel((added ? "移出对比，" : "加入对比，") + program.title)
+                }
+            }.buttonStyle(.plain).font(.body)
+        }.padding(.leading,13).padding(.trailing,5).surface(17)
+    }
+    private var fullRow:some View {
         VStack(alignment:.leading,spacing:0) {
             NavigationLink(value:Screen.program(program.id)) {
                 VStack(alignment:.leading,spacing:10) {
@@ -175,13 +232,6 @@ struct ProgramRow:View {
                 }
             }.buttonStyle(.plain).font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
         }.padding(.horizontal,15).surface(21)
-            .sheet(isPresented:$editing) {
-                if let item = asChoice { EditChoice(choice:item) }
-            }
-            .confirmationDialog("从当前清单移出该项目？",isPresented:$askRemove,titleVisibility:.visible) {
-                Button("移出清单",role:.destructive) { model.remove(program.id) }
-                Button("取消",role:.cancel) {}
-            } message: { Text(program.title) }
     }
 }
 struct CompareCell:Identifiable {

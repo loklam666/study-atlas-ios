@@ -364,11 +364,12 @@ extension Model {
                 let data = try await library.load()
                 guard data.programs.count == 51, data.byID.keys.allSatisfy({ $0.hasPrefix("sample-") }) else { throw Issue.configuration }
                 catalog = data
-                let who = Account(id:UUID().uuidString.lowercased(),name:"示例老师",email:"staff@example.invalid",
+                let who = Account(id:UUID().uuidString.lowercased(),name:route == "student" ? "示例学员" : "示例老师",
+                                  email:route == "student" ? "learner@example.invalid" : "staff@example.invalid",
                                   role:route == "student" ? .student : .teacher,owner:false)
                 account = who
-                showPrograms = route == "projects"
-                if route == "selected" || route == "tools" || route == "records" || route == "proof" {
+                showPrograms = route == "projects" || route == "compact"
+                if route == "selected" || route == "tools" || route == "records" || route == "calendar" || route == "proof" {
                     var sample = Plan()
                     sample.items = data.programs.prefix(9).map(Choice.init)
                     sample.learner["name"] = "示例 A"

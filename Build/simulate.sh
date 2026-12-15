@@ -26,15 +26,30 @@ for ((i=0;i<80;i++)); do
   sleep 1
 done
 mkdir -p out/previews
-for route in signin home college projects detail apply courses stats admissions rank compare selected records tools student night large nightDetail; do
+for route in signin home college projects compact detail apply courses stats china admissions rank compare selected calendar records tools student night large nightDetail; do
   export SIMCTL_CHILD_ATLAS_SCREEN="$route"
   xcrun simctl launch --terminate-running-process "$id" "$bundle" -AppleLanguages "(zh-Hans)" -AppleLocale zh_CN
-  sleep 2.4
-  xcrun simctl io "$id" screenshot --type=png "$RUNNER_TEMP/$route.png"
+  for ((tick=0;tick<45;tick++)); do
+    if [ -s "$folder/Documents/$route.ready" ]; then break; fi
+    sleep 0.4
+  done
+  sleep 1
+  for ((tick=0;tick<5;tick++)); do
+    xcrun simctl io "$id" screenshot --type=png "$RUNNER_TEMP/$route.png" 2>/dev/null
+    bytes=$(stat -f '%z' "$RUNNER_TEMP/$route.png")
+    if [ "$bytes" -gt 120000 ]; then break; fi
+    sleep 1.4
+  done
+  if [ ! -s "$folder/Documents/$route.ready" ] || [ "$bytes" -le 120000 ]; then
+    echo "FAIL scene did not finish rendering: $route"
+    ok=0
+  else
+    echo "Rendered $route"
+  fi
   sips -s format jpeg -s formatOptions 92 -Z 1840 "$RUNNER_TEMP/$route.png" --out "out/previews/$route.jpg" >/dev/null
 done
 if [ "$ok" != 1 ]; then
-  echo "FAIL: no successful PDF receipt from the simulator."
+  echo "FAIL: simulator verification incomplete."
   find "$HOME/Library/Logs/DiagnosticReports" -iname 'Atlas*.ips' -type f -exec head -c 1700 {} \; || true
   exit 1
 fi

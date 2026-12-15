@@ -232,7 +232,9 @@ struct Lesson: Identifiable, Hashable, Sendable {
 struct Detail: Sendable {
     let program: Program
     let timing: Value
-    var events:[Value] { timing["events"].array }
+    var events:[IntakeDate] { IntakeDate.list(timing) }
+    var needsReview:Bool { timing["deadline_needs_review"].bool }
+    var season:String { program["申请周期"].or(timing["deadline_season"].string) }
     var lessons: [Lesson] { Lesson.parse(program) }
     static func make(_ summary: Program, _ row: Value, teacher: Bool) throws -> Self {
         let body = row["payload"] == .null ? row["fields"] : row["payload"]
@@ -315,4 +317,62 @@ func dayStamp(_ date: Date = Date()) -> String {
     let f = DateFormatter()
     f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"
     return f.string(from:date)
+}
+
+struct IntakeDate:Hashable,Sendable {
+    let date:String
+    let label:String
+    let kind:String
+    let context:String
+    let clock:String
+    static func valid(_ day:String) -> Bool {
+        let parts = day.split(separator:"-")
+        guard parts.count == 3, parts.map(\.count) == [4,2,2],
+              let y = Int(parts[0]), (2000...2199).contains(y),
+              let m = Int(parts[1]), (1...12).contains(m),
+              let d = Int(parts[2]), d > 0 else { return false }
+        let leap = y%4 == 0 && (y%100 != 0 || y%400 == 0)
+        return d <= [31,leap ? 29 : 28,31,30,31,30,31,31,30,31,30,31][m-1]
+    }
+    var finalDay:Bool {
+        guard kind == "deadline" else { return false }
+        let s = label.lowercased()
+        let nonDeadlines = ["建议","通知","公布","奖学金","审理","缴费","押金","决定","推荐信","材料补交","开放","审核",
+                           "deposit","decision","scholarship","recommend","review","opens"]
+        return !nonDeadlines.contains { s.contains($0) }
+    }
+    static func list(_ v:Value) -> [Self] {
+        let defaults = ["open":"开放申请","deadline":"申请截止","recommendation":"建议递交","decision":"公布结果",
+                        "document":"材料截止","review":"开始审理","scholarship":"奖学金"]
+        var values = v["events"].array.compactMap { event -> Self? in
+            let day = event["date"].string
+            guard valid(day) else { return nil }
+            let kind = event["kind"].string
+            let name = event["label"].string.or(defaults[kind] ?? "相关日期")
+            let context = [event["season"].string,event["batch"].string].filter { !$0.isEmpty && !name.contains($0) }.joinedNonempty()
+            let time = event["time"].string
+            let zone = event["timezone"].string.or(v["timezone"].string)
+            return Self(date:day,label:name,kind:kind,context:context,clock:time.isEmpty ? "" : [time,zone].joinedNonempty(" "))
+        }
+        // Explicit events distinguish decisions, financial aid and submission dates.
+        // Older records may have only named rounds or just one date.
+        if values.isEmpty {
+            values = v["rounds"].array.compactMap { row in
+                let day = row["deadline"].string
+                guard valid(day) else { return nil }
+                return Self(date:day,label:row["name"].string.or("申请截止"),kind:"deadline",context:"",clock:"")
+            }
+            let single = v["deadline_at"].string
+            if values.isEmpty && valid(single) {
+                let time = v["deadline_time"].string
+                values = [Self(date:single,label:"申请截止",kind:"deadline",context:"",
+                    clock:time.isEmpty ? "" : [time,v["timezone"].string].joinedNonempty(" "))]
+            }
+        }
+        var seen = Set<Self>()
+        return values.filter { seen.insert($0).inserted }.sorted { ($0.date,$0.clock) < ($1.date,$1.clock) }
+    }
+    static func upcoming(_ items:[Self],review:Bool,day:String) -> Self? {
+        review ? nil : items.first { $0.finalDay && $0.date >= day }
+    }
 }

@@ -14,6 +14,14 @@ struct PreviewFlow:View {
                 case "college": NavigationStack { SchoolView(data:data,name:p.school,query:"",limits:Facets()) }
                 case "rank": NavigationStack { RankingView(data:data) }
                 case "admissions": NavigationStack { AdmissionsView(data:data) }
+                case "calendar": PlanReview(data:data,dates:true)
+                case "china":
+                    if let a = data.admissions[p.id] {
+                        NavigationStack {
+                            ScrollView { StatisticsPanel(admission:a,preferChina:true).padding(14) }
+                                .background { CanvasBackground() }.sceneTitle(p.title)
+                        }
+                    }
                 case "detail","courses","stats","nightDetail","apply":
                     NavigationStack {
                         ProgramView(data:data,project:p,topic:route == "stats" ? .stats :
@@ -24,6 +32,15 @@ struct PreviewFlow:View {
                 }
             }
         }
+    }
+    static func signal() async {
+        let name = ProcessInfo.processInfo.environment["ATLAS_SCREEN"] ?? ""
+        guard !name.isEmpty, name.allSatisfy({ $0.isLetter }) else { return }
+        do {
+            try await Task.sleep(for:.milliseconds(650))
+            let folder = FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0]
+            try "ready".write(to:folder.appendingPathComponent(name+".ready"),atomically:true,encoding:.utf8)
+        } catch {}
     }
     @MainActor
     func verify() async {

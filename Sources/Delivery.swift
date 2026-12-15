@@ -38,7 +38,7 @@ struct PublicReport:Sendable {
             for k in ["项目官网","课程资料来源","课程官方来源"] { f[k] = p[k].safeLink?.absoluteString ?? "" }
             var row = Value.strings(f).object
             if !detail.timing.object.isEmpty {
-                row["申请截止日期结构化"] = .object(detail.timing.object.filter { ["events","rounds","deadline_text","cycle","intake"].contains($0.key) })
+                row["申请截止日期结构化"] = .object(detail.timing.object.filter { ["events","rounds","deadline_text","cycle","intake","deadline_needs_review","deadline_season","deadline_type","deadline_at","timezone","deadline_time"].contains($0.key) })
             }
             records.append(.object(["row":.object(row),"position":.text(plan.items[index].position),"logo":.text(String(slot))]))
         }

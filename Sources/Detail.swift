@@ -177,8 +177,13 @@ struct ProgramView:View {
         let events = detail?.events ?? []
         if !events.isEmpty || !item["申请时间"].isEmpty || !item["录取机制"].isEmpty {
             Plate("申请时间","calendar") {
-                if !item["申请周期"].isEmpty { Tag(item["申请周期"]) }
-                if !events.isEmpty { Deadlines(events:events) }
+                let season = detail?.season ?? item["申请周期"]
+                if !season.isEmpty { Tag(season) }
+                if detail?.needsReview == true {
+                    Label("本季时间待核实，已有日期仅供参考",systemImage:"calendar.badge.exclamationmark")
+                        .font(.footnote.weight(.medium)).foregroundStyle(Color.brand)
+                }
+                if !events.isEmpty { Deadlines(events:events,review:detail?.needsReview == true) }
                 if !item["申请时间"].isEmpty { BodyLines(item["申请时间"]) }
                 if !item["录取机制"].isEmpty { KeyValue("录取机制",item["录取机制"]) }
                 if !item["录取机制说明"].isEmpty { BodyLines(item["录取机制说明"]) }
@@ -212,20 +217,22 @@ struct ProgramView:View {
     }
 }
 struct Deadlines:View {
-    let events:[Value]
+    let events:[IntakeDate]
+    let review:Bool
     var body:some View {
-        let today = dayStamp()
-        let next = events.firstIndex { $0["date"].string >= today && $0["kind"].string != "open" }
-        ForEach(Array(events.enumerated()),id:\.offset) { index,event in
-            HStack(spacing:12) {
-                Circle().fill(index == next ? Color.ember : Color.mutedInk.opacity(0.4)).frame(width:7,height:7)
-                Text(event["date"].string).font(.subheadline.weight(.semibold)).monospacedDigit()
-                    .foregroundStyle(index == next ? Color.brand : .ink)
-                Text(event["label"].string.or(event["kind"].string == "open" ? "开放申请" : "截止申请"))
-                    .font(.subheadline).foregroundStyle(Color.mutedInk)
-                Spacer(minLength:0)
-                if index == next { Tag("下一轮") }
-            }
+        let next = IntakeDate.upcoming(events,review:review,day:dayStamp())
+        ForEach(events,id:\.self) { event in
+            VStack(alignment:.leading,spacing:4) {
+                HStack(alignment:.firstTextBaseline,spacing:9) {
+                    Circle().fill(event == next ? Color.ember : Color.mutedInk.opacity(0.4)).frame(width:7,height:7)
+                    Text(event.date).font(.subheadline.weight(.semibold)).monospacedDigit()
+                        .foregroundStyle(event == next ? Color.brand : .ink)
+                    Spacer(minLength:0)
+                    if event == next { Tag("最近截止") }
+                }
+                Text([event.label,event.context,event.clock].joinedNonempty())
+                    .font(.subheadline).foregroundStyle(Color.mutedInk).padding(.leading,16)
+            }.accessibilityElement(children:.combine)
         }
     }
 }
