@@ -22,6 +22,9 @@ struct ToolsView:View {
                             NavigationLink(value:Screen.updates) { row("项目动态","text.bubble","教师记录与资料更新") }
                         }
                     }.buttonStyle(.plain)
+                    if !model.previews && account.teacher && Product.current.distribution != nil {
+                        PhoneUpdateCard(manager:model.phoneUpdates)
+                    }
                     Plate("应用设置","slider.horizontal.3",tone:.cobalt) {
                         NavigationLink(value:Screen.settings) { row("外观与隐私","circle.lefthalf.filled","") }
                         if !model.previews {

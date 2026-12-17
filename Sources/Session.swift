@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 #if canImport(Security)
 import Security
 #endif
@@ -181,6 +184,18 @@ actor Cloud {
         guard accepted, identity == who else { throw Issue.expired }
         guard who.teacher || ["state","page","changes","details","user"].contains(name) else { throw Issue.permission }
         return try await authenticated(name,body:body,params:params,method:method,returning:returning,expected:epoch)
+    }
+    func authenticatedRelease(_ who:Account, item:PhoneRelease?) async throws -> URLRequest {
+        let expected = epoch
+        guard accepted, identity == who, who.teacher, product.distribution != nil else { throw Issue.permission }
+        let original = try current(expected)
+        let active = original.expires.timeIntervalSinceNow > 80 ? original : try await rotate(original,expected:expected)
+        try check(expected)
+        try Task.checkCancellation()
+        let request = try await http.releaseRequest(token:active.token,item:item)
+        try check(expected)
+        guard accepted, identity == who else { throw Issue.permission }
+        return request
     }
     func code(email:String,role:Role) async throws {
         let input = ["email":email,"role":role.rawValue,"method":"otp","redirectTo":product.portal(role)]

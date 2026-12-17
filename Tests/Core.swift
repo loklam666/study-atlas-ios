@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
 
 private func expect(_ condition:Bool, _ message:String) throws {
     if !condition { throw Issue.message("Failed: " + message) }
@@ -52,6 +55,9 @@ private actor Fixture: Sending {
 @main
 struct CoreChecks {
     static func main() async throws {
+        #if canImport(CryptoKit)
+        try checkReleases()
+        #endif
         let url = URL(fileURLWithPath:CommandLine.arguments[1])
         let reader = Library(url:url)
         let catalog = try await reader.load()
@@ -208,3 +214,44 @@ struct CoreChecks {
         try expect(try vault.read() == nil,"disabled account cleared")
     }
 }
+
+#if canImport(CryptoKit)
+private func checkReleases() throws {
+    let privatePart = P256.Signing.PrivateKey()
+    let verification = privatePart.publicKey.derRepresentation.base64EncodedString()
+    let distribution = PhoneDistribution(verification:verification,channel:"mobile-test",product:"org.example.trial",path:"/test/v1")
+    let bytes = Data("synthetic archive".utf8)
+    let digest = SHA256.hash(data:bytes).map { String(format:"%02x",$0) }.joined()
+    let value = PhoneRelease(schema:1,channel:distribution.channel,product:distribution.product,version:"2.0.0",build:8,
+                             minimum:17,size:bytes.count,sha256:digest,notes:"模拟更新")
+    let body = try JSONEncoder().encode(value)
+    let sig = try privatePart.signature(for:body).derRepresentation
+    func envelope(_ data:Data) throws -> Data {
+        try JSONEncoder().encode(["payload":data,"signature":sig])
+    }
+    let verified = try distribution.verify(envelope(body))
+    try expect(verified == value,"signed update")
+    try expect((try? distribution.verify(envelope(body + Data([32])))) == nil,"modified update")
+    try expect((try? distribution.verify(Data(repeating:0,count:8193))) == nil,"oversize update")
+    let other = PhoneDistribution(verification:verification,channel:"desktop",product:distribution.product,path:distribution.path)
+    try expect((try? other.verify(envelope(body))) == nil,"incorrect channel")
+    let root = URL(string:"https://content.example.invalid")!
+    let url = try distribution.url(root:root,item:verified)
+    try expect(url.path == "/test/v1/mobile-test/8-\(digest).ipa" && url.host == root.host && url.query == nil,"pinned update")
+    let escaped = PhoneDistribution(verification:verification,channel:"../bad",product:distribution.product,path:"/test")
+    try expect((try? escaped.url(root:root,item:nil)) == nil,"unsafe channel")
+    let badRoot = URL(string:"http://other.invalid")!
+    try expect((try? distribution.url(root:badRoot,item:verified)) == nil,"insecure update")
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at:file) }
+    try bytes.write(to:file)
+    try verified.verifyFile(file)
+    for corrupt in [Data(),bytes+Data([0]),Data(repeating:1,count:bytes.count)] {
+        try corrupt.write(to:file)
+        var rejected = false
+        do { try verified.verifyFile(file) } catch { rejected = true }
+        try expect(rejected,"wrong file")
+    }
+    print("PASS signed mobile update, pinned channel and altered package rejection")
+}
+#endif

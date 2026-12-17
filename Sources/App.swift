@@ -138,7 +138,8 @@ struct MainTabs:View {
             if model.teacher {
                 stack { HistoryView(data:data) }.tabItem { Label("档案",systemImage:"folder") }.tag(Place.records)
             }
-            stack { ToolsView(data:data) }.tabItem { Label("工作台",systemImage:"square.grid.2x2") }.tag(Place.tools)
+            stack { ToolsView(data:data) }.tabItem { Label("工作台",systemImage:"square.grid.2x2") }
+                .badge(model.phoneUpdates.notified ? 1 : 0).tag(Place.tools)
         }
     }
 }

@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -8,6 +11,7 @@ struct Product: Codable, Sendable {
     var short = "选校"
     var english = "STUDY ATLAS"
     var api = ""
+    var distribution:PhoneDistribution? = nil
     var teacher = ""
     var student = ""
     var configFile = ""
@@ -130,6 +134,19 @@ actor Transport {
         }
         throw problem
     }
+    func releaseRequest(token:String, item:PhoneRelease?) async throws -> URLRequest {
+        guard let distribution = config.distribution, !token.isEmpty, !token.contains(where:\.isWhitespace)
+        else { throw Issue.configuration }
+        let root = try config.https(config.api)
+        let url = try distribution.url(root:root, item:item)
+        var request = URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData)
+        request.setValue("identity",forHTTPHeaderField:"Accept-Encoding")
+        request.setValue("no-cache",forHTTPHeaderField:"Cache-Control")
+        let publicKey = try await fetchKey()
+        request.setValue(publicKey,forHTTPHeaderField:"apikey")
+        request.setValue("Bearer " + token,forHTTPHeaderField:"Authorization")
+        return request
+    }
     func call(_ name:String, body:Value? = nil, params:Fields = [:], token:String? = nil,
               method:String? = nil, returning:Bool = false) async throws -> Value {
         let endpoint = try config.endpoint(name,params)
@@ -156,4 +173,83 @@ actor Transport {
             throw error
         }
     }
+}
+
+// Install channels are supplied by the local packager. No signing secrets or download
+// endpoints ship in the reusable project, and a manifest cannot supply a URL.
+struct PhoneDistribution:Codable, Sendable {
+    let verification:String
+    let channel:String
+    let product:String
+    let path:String
+
+    func url(root:URL, item:PhoneRelease?) throws -> URL {
+        guard channel.range(of:"^[a-z][a-z0-9-]{1,39}$",options:.regularExpression) != nil,
+              path.range(of:"^/[a-zA-Z0-9_-]+(/[a-zA-Z0-9_-]+)*$",options:.regularExpression) != nil,
+              root.scheme == "https", root.host != nil, root.user == nil, root.password == nil,
+              root.port == nil, root.path.isEmpty || root.path == "/",
+              var parts = URLComponents(url:root,resolvingAgainstBaseURL:false) else { throw Issue.configuration }
+        if let item { try item.validate(self) }
+        parts.path = path + "/" + channel + "/" + (item?.filename ?? "latest.json")
+        parts.query = item == nil ? "v=\(Int(Date().timeIntervalSince1970))" : nil
+        parts.fragment = nil
+        guard let url = parts.url, url.host == root.host else { throw Issue.configuration }
+        return url
+    }
+
+    func verify(_ bytes:Data) throws -> PhoneRelease {
+        #if canImport(CryptoKit)
+        struct Envelope:Decodable { let payload:Data; let signature:Data }
+        guard !bytes.isEmpty, bytes.count <= 8192, let der = Data(base64Encoded:verification)
+        else { throw Issue.configuration }
+        let envelope = try JSONDecoder().decode(Envelope.self,from:bytes)
+        let key = try P256.Signing.PublicKey(derRepresentation:der)
+        let sig = try P256.Signing.ECDSASignature(derRepresentation:envelope.signature)
+        guard key.isValidSignature(sig,for:envelope.payload) else { throw Issue.configuration }
+        let item = try JSONDecoder().decode(PhoneRelease.self,from:envelope.payload)
+        try item.validate(self)
+        return item
+        #else
+        throw Issue.configuration
+        #endif
+    }
+}
+
+struct PhoneRelease:Codable, Equatable, Sendable {
+    let schema:Int
+    let channel:String
+    let product:String
+    let version:String
+    let build:Int
+    let minimum:Int
+    let size:Int
+    let sha256:String
+    let notes:String
+    var filename:String { "\(build)-\(sha256).ipa" }
+
+    func validate(_ settings:PhoneDistribution) throws {
+        guard schema == 1, channel == settings.channel, product == settings.product, !product.isEmpty,
+              (1...2_100_000_000).contains(build), (17...200).contains(minimum),
+              (1...48*1024*1024).contains(size), (1...720).contains(notes.utf8.count),
+              notes.rangeOfCharacter(from:.controlCharacters) == nil,
+              version.range(of:#"^[0-9]{1,5}(\.[0-9]{1,5}){2}\z"#,options:.regularExpression) != nil,
+              sha256.range(of:#"^[a-f0-9]{64}\z"#,options:.regularExpression) != nil
+        else { throw Issue.configuration }
+    }
+    #if canImport(CryptoKit)
+    func verifyFile(_ url:URL) throws {
+        let handle = try FileHandle(forReadingFrom:url)
+        defer { try? handle.close() }
+        var total = 0
+        var hash = SHA256()
+        while let bytes = try handle.read(upToCount:65536), !bytes.isEmpty {
+            try Task.checkCancellation()
+            total += bytes.count
+            guard total <= size else { throw Issue.configuration }
+            hash.update(data:bytes)
+        }
+        guard total == size, hash.finalize().map({String(format:"%02x",$0)}).joined() == sha256
+        else { throw Issue.configuration }
+    }
+    #endif
 }

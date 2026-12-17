@@ -4,6 +4,7 @@ import Observation
 @Observable @MainActor
 final class Model {
     let cloud = Cloud()
+    let phoneUpdates = PhoneUpdates()
     let library = Library()
     var phase:AppPhase = .starting
     var tab:Place = .catalog
@@ -119,6 +120,7 @@ final class Model {
         phase = .ready
         refreshNow()
         queue(instant:true)
+        if !previews { phoneUpdates.begin(who,cloud:cloud) }
     }
     func setLock(_ enabled:Bool) async throws {
         controlledUnlock = true
@@ -136,6 +138,7 @@ final class Model {
             phase = .locked; return
         }
         if -lastCheck.timeIntervalSinceNow >= 300 { await revalidate() }
+        if phase == .ready { phoneUpdates.foreground() }
         if teacher, sync != .sending, lastSync?.timeIntervalSinceNow ?? -100 < -60 { queue(instant:true) }
     }
     func revalidate() async {
@@ -179,6 +182,7 @@ final class Model {
         phase = .signedOut
     }
     private func clearSession() {
+        phoneUpdates.reset()
         accountEpoch = UUID()
         refreshJob?.cancel(); saveJob?.cancel()
         refreshJob = nil; saveJob = nil
